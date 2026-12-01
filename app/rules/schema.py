@@ -1,0 +1,129 @@
+"""
+app/rules/schema.py — 규칙 목록(catalog.yaml)의 모양 [③ 검사 층, 2-1]
+
+규칙 종류 (kind)
+  equation    : 왼쪽 = 오른쪽 구성요소의 합 (가중치 ±1). X01~X04
+                예) 자산 = 부채 + 자본 / 기말현금(현금흐름표) = 현금및현금성자산(재무상태표)
+  sign        : 이 계정들은 음수가 될 수 없다. X06
+  continuity  : 올해 공시의 '전기' 숫자 = 작년 공시의 '당기' 숫자. X05 (공시 2개 필요 → 2-5 에서 엔진 구현)
+
+항(Term) 하나 = 숫자 하나를 찾는 조건
+  concept : 계정 (접두어:이름)
+  weight  : +1 또는 -1 (빼는 항)
+  dims    : 연결/별도 외의 조건. 비어 있으면 본문 숫자. 예) 자본변동표의 '지배기업 소유주지분' 열
+  period  : current(이번 기말) / prior(1년 전 기말) — 기초 현금 = 전기말 현금 같은 비교용
+
+YAML 에서는 짧게도 쓸 수 있다: "ifrs-full:Liabilities" (가중치 +1), "-ifrs-full:X" (가중치 -1)
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.models import Scope
+
+CONCEPT_PATTERN = re.compile(r"^[A-Za-z][\w\-]*:[A-Za-z_][\w\-]*$")
+RULE_ID_PATTERN = re.compile(r"^X\d{2}$")
+
+
+def _check_concept(v: str) -> str:
+    if not CONCEPT_PATTERN.match(v):
+        raise ValueError(f"계정은 '접두어:이름' 형식이어야 합니다: {v!r}")
+    return v
+
+
+class Term(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")      # 모르는 칸(오타)은 에러
+
+    concept: str
+    weight: Literal[1, -1] = 1
+    dims: dict[str, str] = Field(default_factory=dict)
+    period: Literal["current", "prior"] = "current"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _short_form(cls, v):
+        """'ifrs-full:X' / '-ifrs-full:X' 짧은 표기 → {concept, weight}."""
+        if isinstance(v, str):
+            s = v.strip()
+            return {"concept": s[1:].strip(), "weight": -1} if s.startswith("-") else {"concept": s}
+        return v
+
+    @field_validator("concept")
+    @classmethod
+    def _concept(cls, v: str) -> str:
+        return _check_concept(v)
+
+    @field_validator("dims")
+    @classmethod
+    def _dims(cls, v: dict[str, str]) -> dict[str, str]:
+        for axis, member in v.items():
+            _check_concept(axis), _check_concept(member)
+        return v
+
+    @property
+    def dims_key(self) -> tuple[tuple[str, str], ...]:
+        """Fact.other_dims 와 같은 모양 (정렬된 (축, 값) 목록) — 숫자를 찾을 때 비교용."""
+        return tuple(sorted(self.dims.items()))
+
+    def __str__(self) -> str:
+        sign = "-" if self.weight == -1 else ""
+        dims = "".join(f"[{m.split(':')[1]}]" for m in self.dims.values())
+        when = "(전기말)" if self.period == "prior" else ""
+        return f"{sign}{self.concept.split(':')[1]}{dims}{when}"
+
+
+class Equation(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    total: Term
+    parts: list[Term] = Field(min_length=1)
+    scopes: list[Scope] = Field(default_factory=lambda: ["연결", "별도"], min_length=1)
+    note: str = ""
+
+    def __str__(self) -> str:
+        right = " + ".join(str(p) for p in self.parts).replace("+ -", "- ")
+        return f"{self.total} = {right}"
+
+
+class Rule(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: str
+    name: str
+    kind: Literal["equation", "sign", "continuity"]
+    severity: Literal["오류", "경고", "참고"]
+    description: str
+    equations: list[Equation] = Field(default_factory=list)     # equation 용
+    concepts: list[str] = Field(default_factory=list)           # sign·continuity 용
+    scopes: list[Scope] = Field(default_factory=lambda: ["연결", "별도"], min_length=1)
+
+    @field_validator("id")
+    @classmethod
+    def _id(cls, v: str) -> str:
+        if not RULE_ID_PATTERN.match(v):
+            raise ValueError(f"규칙 ID 는 X + 숫자 2자리 (예: X01): {v!r}")
+        return v
+
+    @field_validator("concepts")
+    @classmethod
+    def _concepts(cls, v: list[str]) -> list[str]:
+        return [_check_concept(c) for c in v]
+
+    @model_validator(mode="after")
+    def _fields_match_kind(self) -> Rule:
+        """종류에 맞는 칸이 채워졌는지 — 'equation 인데 식이 없음' 같은 목록 실수를 로딩 때 잡는다."""
+        if self.kind == "equation" and (not self.equations or self.concepts):
+            raise ValueError(f"{self.id}: equation 규칙은 equations 만 채워야 합니다")
+        if self.kind in ("sign", "continuity") and (not self.concepts or self.equations):
+            raise ValueError(f"{self.id}: {self.kind} 규칙은 concepts 만 채워야 합니다")
+        return self
+
+    def all_concepts(self) -> set[str]:
+        out = set(self.concepts)
+        for eq in self.equations:
+            out |= {eq.total.concept, *(p.concept for p in eq.parts)}
+        return out

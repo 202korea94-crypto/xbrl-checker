@@ -10,9 +10,11 @@ httpx>=0.27
 # 0-4: XBRL 읽기·검증 (택소노미까지 합쳐 해석, Calculations 1.1 계산 검증)
 arelle-release>=2.47
 
+# 2-1: 규칙 목록(catalog.yaml) 읽기
+pyyaml>=6
+
 # 테스트
 pytest>=8
 
 # 예정 — 해당 단계에서 추가
-# 2-1: pyyaml          (규칙 목록)
 # 4-1: fastapi, uvicorn (API 서버)

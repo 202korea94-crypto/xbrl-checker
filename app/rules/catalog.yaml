@@ -1,0 +1,111 @@
+# 검증 규칙 목록 — 코드가 아니라 데이터로 관리한다 (추가·수정은 이 파일만, 형식은 app/rules/schema.py)
+#
+# 버전: 규칙을 바꾸면 올린다. 검증 결과마다 이 버전이 기록된다 (어떤 규칙으로 검사했는지 재수행 기록).
+version: "2026.12-1"
+
+rules:
+  - id: X01
+    name: 재무상태표 등식
+    kind: equation
+    severity: 오류
+    description: 자산총계 = 부채총계 + 자본총계. 깨지면 재무상태표의 숫자나 태깅이 틀린 것.
+    equations:
+      - total: ifrs-full:Assets
+        parts: [ifrs-full:Liabilities, ifrs-full:Equity]
+
+  - id: X02
+    name: 유동·비유동 합계
+    kind: equation
+    severity: 오류
+    description: 유동 + 비유동 = 총계 (자산, 부채). 한쪽 항목을 다른 쪽 계정으로 잘못 태깅하면 깨진다.
+    equations:
+      - total: ifrs-full:Assets
+        parts: [ifrs-full:CurrentAssets, ifrs-full:NoncurrentAssets]
+      - total: ifrs-full:Liabilities
+        parts: [ifrs-full:CurrentLiabilities, ifrs-full:NoncurrentLiabilities]
+
+  - id: X03
+    name: 당기순이익 귀속·자본변동표 대사
+    kind: equation
+    severity: 오류
+    description: >
+      XBRL 에서 손익계산서와 현금흐름표(간접법 출발점)의 당기순이익은 같은 꼬리표·같은 조건이라 '숫자 하나'다 (대사할 필요 없음).
+      대신 (1) 손익계산서의 지배·비지배 귀속 합계, (2) 자본변동표 열(조건)에 붙은 당기순이익과 손익계산서 귀속 금액이 맞는지 본다.
+    equations:
+      - note: 손익계산서 귀속 합계 (별도에는 귀속 구분이 없음)
+        scopes: [연결]
+        total: ifrs-full:ProfitLoss
+        parts: [ifrs-full:ProfitLossAttributableToOwnersOfParent, ifrs-full:ProfitLossAttributableToNoncontrollingInterests]
+      - note: 자본변동표 '지배기업 소유주지분' 열의 당기순이익 = 손익계산서 지배기업 귀속
+        scopes: [연결]
+        total:
+          concept: ifrs-full:ProfitLoss
+          dims: {ifrs-full:ComponentsOfEquityAxis: ifrs-full:EquityAttributableToOwnersOfParentMember}
+        parts: [ifrs-full:ProfitLossAttributableToOwnersOfParent]
+      - note: 자본변동표 '비지배지분' 열의 당기순이익 = 손익계산서 비지배 귀속
+        scopes: [연결]
+        total:
+          concept: ifrs-full:ProfitLoss
+          dims: {ifrs-full:ComponentsOfEquityAxis: ifrs-full:NoncontrollingInterestsMember}
+        parts: [ifrs-full:ProfitLossAttributableToNoncontrollingInterests]
+      - note: 별도 자본변동표 '이익잉여금' 열의 당기순이익 = 손익계산서 당기순이익
+        scopes: [별도]
+        total:
+          concept: ifrs-full:ProfitLoss
+          dims: {ifrs-full:ComponentsOfEquityAxis: ifrs-full:RetainedEarningsMember}
+        parts: [ifrs-full:ProfitLoss]
+
+  - id: X04
+    name: 현금 대사
+    kind: equation
+    severity: 오류
+    description: >
+      현금흐름표의 기말현금(금감원 계정)과 재무상태표 현금및현금성자산(IFRS 계정)은 서로 다른 꼬리표라 실제로 틀릴 수 있다.
+      기초 + 증감 = 기말, 기초 = 전기말 재무상태표 현금도 함께 본다.
+    equations:
+      - note: 현금흐름표 기말현금 = 재무상태표 현금및현금성자산
+        total: dart:CashAndCashEquivalentsAtEndOfPeriodCf
+        parts: [ifrs-full:CashAndCashEquivalents]
+      - note: 기초 + 증감(환율효과 반영 후) = 기말
+        total: dart:CashAndCashEquivalentsAtEndOfPeriodCf
+        parts: [dart:CashAndCashEquivalentsAtBeginningOfPeriodCf, ifrs-full:IncreaseDecreaseInCashAndCashEquivalents]
+      - note: 현금흐름표 기초현금 = 전기말 재무상태표 현금및현금성자산
+        total: dart:CashAndCashEquivalentsAtBeginningOfPeriodCf
+        parts:
+          - concept: ifrs-full:CashAndCashEquivalents
+            period: prior
+
+  - id: X05
+    name: 전기 숫자 연속성
+    kind: continuity
+    severity: 경고
+    description: >
+      올해 공시의 '전기' 숫자 = 작년 공시의 '당기' 숫자. 다르면 재작성(오류수정·회계정책 변경)인지 입력 실수인지 확인한다.
+      공시 2개가 필요하다.
+    concepts:
+      - ifrs-full:Assets
+      - ifrs-full:Liabilities
+      - ifrs-full:Equity
+      - ifrs-full:Revenue
+      - ifrs-full:ProfitLoss
+      - ifrs-full:CashAndCashEquivalents
+
+  - id: X06
+    name: 음수가 될 수 없는 계정
+    kind: sign
+    severity: 경고
+    description: >
+      성격상 음수가 될 수 없는 계정이 음수면 부호를 반대로 입력했을 가능성이 크다.
+      법인세비용처럼 정상적으로 음수(환급)가 될 수 있는 계정은 넣지 않는다 (삼성전자 2025 별도 법인세비용 -250,519백만 원).
+    concepts:
+      - ifrs-full:Assets
+      - ifrs-full:CurrentAssets
+      - ifrs-full:NoncurrentAssets
+      - ifrs-full:Liabilities
+      - ifrs-full:CurrentLiabilities
+      - ifrs-full:NoncurrentLiabilities
+      - ifrs-full:CashAndCashEquivalents
+      - ifrs-full:Inventories
+      - ifrs-full:PropertyPlantAndEquipment
+      - ifrs-full:Revenue
+      - ifrs-full:CostOfSales
