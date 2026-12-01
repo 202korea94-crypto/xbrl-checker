@@ -20,7 +20,8 @@
       덤: Arelle 계산 검증 불일치 37건 → 직접 재현(33건) 결과 **전부 연결/별도 공식-숫자 불일치(오탐)**, 짝이 맞는 경우 0건
 
 ## 1단계 — 읽기 (원본 → 표준 형식)
-- [ ] 1-1 Pydantic 모델: `Fact`(연결/별도 `scope` 칸 포함), `Context`
+- [ ] 1-1 (진행 중) Pydantic 모델 `app/models.py`: `Period`, `Fact`(scope·decimals·other_dims), `FilingRef`, `FactSet`
+      완료 기준: 잘못된 값이 담기는 순간 거절됨 (테스트 10개)
 - [ ] 1-2 Arelle 결과 → `Fact` 목록 (본문 = **연결/별도 축 하나만 있는 숫자**부터 — 0-3 발견으로 수정)
 - [ ] 1-3 변환 결과 저장 (Arelle 재실행 방지)
 - [ ] 1-4 작은 공시 조각으로 테스트
