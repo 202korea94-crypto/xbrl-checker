@@ -7,10 +7,12 @@ pydantic-settings>=2.3
 # 0-2: DART 호출 (테스트에서 가짜 응답을 끼울 수 있음)
 httpx>=0.27
 
+# 0-4: XBRL 읽기·검증 (택소노미까지 합쳐 해석, Calculations 1.1 계산 검증)
+arelle-release>=2.47
+
 # 테스트
 pytest>=8
 
 # 예정 — 해당 단계에서 추가
-# 0-4: arelle-release  (XBRL 읽기·검증)
 # 2-1: pyyaml          (규칙 목록)
 # 4-1: fastapi, uvicorn (API 서버)
