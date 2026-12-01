@@ -9,6 +9,7 @@ equation 규칙 하나의 실행 순서
   5. 다 있으면 tolerance.compare() → 일치 / 불일치
 
 continuity 규칙(X05, 2-5): 두 공시에 함께 있는 같은 기간·같은 scope 의 본문 숫자끼리 비교 (check_continuity)
+sign 규칙(X06, 2-6): 음수가 될 수 없는 계정의 본문 숫자가 음수인지 (check_sign)
 
 숫자 찾기 원칙
   - scope 가 같아야 한다 (연결 식엔 연결 숫자만 — 0-4 오탐의 교훈)
@@ -132,6 +133,22 @@ def check_continuity(rule: Rule, current: FactSet, prior: FactSet) -> list[Check
     return results
 
 
+def check_sign(rule: Rule, facts: list[Fact]) -> list[CheckResult]:
+    """X06: 성격상 음수가 될 수 없는 계정의 본문 숫자가 음수인지. 연결·별도 × 모든 기간."""
+    results = []
+    for concept in rule.concepts:
+        mine = [f for f in facts if f.concept == concept and f.is_statement_body and f.scope in rule.scopes]
+        for f in sorted(mine, key=lambda x: (x.scope, x.period.end), reverse=True):
+            negative = f.value < 0
+            results.append(CheckResult(
+                rule_id=rule.id, rule_name=rule.name, severity=rule.severity,
+                equation=f"{concept.split(':')[1]} ≥ 0", scope=f.scope, period_end=f.period.end,
+                status="불일치" if negative else "일치", actual=f.value,
+                evidence=[_evidence("합계", Term(concept=concept), f)],
+                reason=f"{f.label or concept} 이 음수({f.value:,}) — 부호를 반대로 입력했는지 확인" if negative else ""))
+    return results
+
+
 def run(catalog: Catalog, factset: FactSet, prior: FactSet | None = None) -> Report:
     """규칙 목록 전체를 공시 하나에 적용 (prior = 전년도 공시, X05 용).
     실행하지 못한 규칙은 '실행 안 함'으로 이유와 함께 기록 (조용히 빠지지 않게)."""
@@ -151,8 +168,10 @@ def run(catalog: Catalog, factset: FactSet, prior: FactSet | None = None) -> Rep
                                     f"python -m scripts.fetch {factset.filing.corp_name} --year {factset.filing.fiscal_year - 1} → scripts.build_facts")
             else:
                 results.extend(check_continuity(rule, factset, prior))
+        elif rule.kind == "sign":
+            results.extend(check_sign(rule, factset.facts))
         else:
-            skipped[rule.id] = {"sign": "2-6 에서 구현"}.get(rule.kind, "미구현")
+            skipped[rule.id] = "미구현"
     return Report(filing=factset.filing, prior_filing=prior.filing if prior else None,
                   catalog_version=catalog.version, engine_version=ENGINE_VERSION,
                   created_at=datetime.now().isoformat(timespec="seconds"), results=results, skipped_rules=skipped)

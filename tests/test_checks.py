@@ -3,6 +3,7 @@
 from datetime import date
 
 from app.engine.checks import run
+from app.engine.sensitivity import check_liveness
 from app.models import Fact, FactSet, FilingRef, Period
 from app.rules.loader import Catalog
 from app.rules.schema import Rule
@@ -121,10 +122,27 @@ def test_same_start_duration_preferred():
     assert rep.results[0].status == "일치"
 
 
-def test_unimplemented_kinds_are_reported_not_silently_skipped():
-    sign = dict(id="X06", name="부호", kind="sign", severity="경고", description="d", concepts=["ifrs-full:Assets"])
-    rep = run(catalog(X01, sign), factset(fact("Assets", 1 * M), fact("Liabilities", 1 * M), fact("Equity", 0)))
-    assert "X06" in rep.skipped_rules and rep.summary() == {"X01": {"일치": 1}}
+def test_sign_rule():
+    """X06: 음수가 될 수 없는 계정이 음수면 경고. 본문 숫자만, 연결·별도 모두."""
+    sign = dict(id="X06", name="부호", kind="sign", severity="경고", description="d",
+                concepts=["ifrs-full:Inventories"])
+    rep = run(catalog(sign), factset(
+        fact("Inventories", 52 * M), fact("Inventories", -3 * M, "별도"),
+        fact("Inventories", -9 * M, dims=(("ifrs-full:ClassesOfInventoriesAxis", "x:Member"),))))   # 주석 세부 → 대상 아님
+    got = sorted((r.scope, r.status) for r in rep.results)
+    assert got == [("별도", "불일치"), ("연결", "일치")]
+    bad = rep.findings[0]
+    assert bad.severity == "경고" and "부호" in bad.reason
+
+
+def test_sign_liveness_flips_value():
+    """부호 검사의 민감도 검사는 값을 음수로 뒤집어 본다."""
+    sign = dict(id="X06", name="부호", kind="sign", severity="경고", description="d",
+                concepts=["ifrs-full:Inventories"])
+    fs = factset(fact("Inventories", 0))                     # 0 도 정상 (음수가 아님)
+    c = catalog(sign)
+    s = check_liveness(c, fs, run(c, fs))
+    assert (s.perturbations, s.caught) == (1, 1)
 
 
 # ===== 2-4: 죽은 검사 막기 =====
