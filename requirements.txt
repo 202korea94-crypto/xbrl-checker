@@ -1,0 +1,14 @@
+# 단계가 진행될 때마다 필요한 것만 추가한다 (왜 들어왔는지 주석으로 남김)
+
+# 0-1: 설정 읽기 (.env → 검사된 설정 객체)
+pydantic>=2.7
+pydantic-settings>=2.3
+
+# 테스트
+pytest>=8
+
+# 예정 — 해당 단계에서 추가
+# 0-2: httpx           (DART 호출)
+# 0-4: arelle-release  (XBRL 읽기·검증)
+# 2-1: pyyaml          (규칙 목록)
+# 4-1: fastapi, uvicorn (API 서버)

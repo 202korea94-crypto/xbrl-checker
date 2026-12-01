@@ -1,0 +1,21 @@
+# 비밀값 — 절대 올리지 않음
+.env
+
+# 받아 온 공시 원본·중간 결과 (다시 받을 수 있고 용량이 큼)
+data/
+output/
+
+# 파이썬·도구가 만드는 파일
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Arelle 이 내려받는 택소노미 캐시 (0-4 단계에서 생김)
+.arelle_cache/
+
+# 편집기·OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
