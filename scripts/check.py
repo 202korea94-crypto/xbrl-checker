@@ -5,6 +5,9 @@ scripts/check.py — 저장된 숫자(data/facts)에 규칙 목록을 적용하�
   python -m scripts.check                       # data/facts/ 의 파일 전부
   python -m scripts.check --all                 # '일치'까지 전부 출력
 
+민감도 검사(2-4): 일치한 결과마다 근거 숫자를 하나씩 일부러 바꿔 다시 돌려, 불일치로 바뀌는지 확인한다
+  → 안 바뀌면 그 검사는 아무것도 확인하지 않는 '죽은 검사'
+
 결과 파일: output/report_{공시}.json  (output/ 은 저장소에 안 올라감)
   - 어떤 규칙 버전·엔진 버전으로, 어떤 원본(접수번호·지문)을 검사했는지 함께 기록 → 재수행 가능
 """
@@ -13,6 +16,7 @@ import sys
 from pathlib import Path
 
 from app.engine.checks import run
+from app.engine.sensitivity import check_liveness
 from app.rules.loader import load_catalog
 from app.settings import ROOT
 from app.sources import fact_store
@@ -54,6 +58,12 @@ def main(argv=None) -> int:
                       f"(허용 {r.tolerance:,}원)")
             if r.reason:
                 print(f"       {r.reason}")
+
+        live = check_liveness(catalog, factset, report)
+        print(f"  민감도 검사: 일치 {live.results_checked}건의 근거 숫자 {live.perturbations}개를 하나씩 바꿔 "
+              f"{live.caught}개 불일치로 잡힘 {'✅ 모두 살아 있는 검사' if live.all_live else '⚠ 약한 검사 있음'}")
+        for d in live.dead[:5]:
+            print(f"    - {d}")
 
         OUTPUT_DIR.mkdir(exist_ok=True)
         out = OUTPUT_DIR / f"report_{path.name.replace('.facts.json', '')}.json"

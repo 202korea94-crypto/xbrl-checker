@@ -125,3 +125,40 @@ def test_unimplemented_kinds_are_reported_not_silently_skipped():
     sign = dict(id="X06", name="부호", kind="sign", severity="경고", description="d", concepts=["ifrs-full:Assets"])
     rep = run(catalog(X01, sign), factset(fact("Assets", 1 * M), fact("Liabilities", 1 * M), fact("Equity", 0)))
     assert "X06" in rep.skipped_rules and rep.summary() == {"X01": {"일치": 1}}
+
+
+# ===== 2-4: 죽은 검사 막기 =====
+import pytest
+from pydantic import ValidationError
+
+from app.engine.sensitivity import check_liveness
+
+
+def test_self_comparison_is_rejected_at_load():
+    """합계와 같은 숫자를 구성요소로 쓰는 식은 항상 맞으므로 로딩 때 거절."""
+    bad = dict(id="X09", name="자기비교", kind="equation", severity="오류", description="d",
+               equations=[{"total": "ifrs-full:ProfitLoss", "parts": ["ifrs-full:ProfitLoss"]}])
+    with pytest.raises(ValidationError, match="자기 자신"):
+        Rule.model_validate(bad)
+    # 같은 계정이라도 조건(자본변동표 열)이 다르면 다른 숫자 → 허용
+    ok = dict(bad, equations=[{"total": {"concept": "ifrs-full:ProfitLoss",
+                                         "dims": {EQUITY_AXIS: "ifrs-full:RetainedEarningsMember"}},
+                               "parts": ["ifrs-full:ProfitLoss"]}])
+    Rule.model_validate(ok)
+
+
+def test_liveness_all_evidence_matters():
+    fs = factset(fact("Assets", 300 * M), fact("Liabilities", 100 * M), fact("Equity", 200 * M))
+    c = catalog(X01)
+    s = check_liveness(c, fs, run(c, fs))
+    assert (s.results_checked, s.perturbations, s.caught) == (1, 3, 3) and s.all_live
+
+
+def test_liveness_flags_fragile_check():
+    """같은 숫자가 중복 태깅돼 있으면, 하나만 바뀌어도 '불일치'가 아니라 '판단 불가'로 빠진다 → 약한 검사로 표시."""
+    dup = Fact(concept="ifrs-full:Equity", scope="연결", period=inst(E25), unit="KRW", decimals="-6",
+               value=str(200 * M), context_id="Equity-dup")
+    fs = factset(fact("Assets", 300 * M), fact("Liabilities", 100 * M), fact("Equity", 200 * M), dup)
+    c = catalog(X01)
+    s = check_liveness(c, fs, run(c, fs))
+    assert not s.all_live and any("Equity" in d and "판단 불가" in d for d in s.dead)

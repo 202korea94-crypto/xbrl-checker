@@ -84,6 +84,15 @@ class Equation(BaseModel):
     scopes: list[Scope] = Field(default_factory=lambda: ["연결", "별도"], min_length=1)
     note: str = ""
 
+    @model_validator(mode="after")
+    def _not_self_compare(self) -> Equation:
+        """합계와 같은 숫자(같은 계정·조건·기간)를 구성요소로 쓰면 항상 맞는 '죽은 검사'가 된다 (2-4).
+        XBRL 은 같은 꼬리표·같은 조건이면 표가 달라도 숫자가 하나라서 이런 실수가 쉽다."""
+        for p in self.parts:
+            if (p.concept, p.dims_key, p.period) == (self.total.concept, self.total.dims_key, self.total.period):
+                raise ValueError(f"자기 자신과 비교하는 식: {self.total} = … {p} …")
+        return self
+
     def __str__(self) -> str:
         right = " + ".join(str(p) for p in self.parts).replace("+ -", "- ")
         return f"{self.total} = {right}"
