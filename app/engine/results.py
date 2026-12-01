@@ -28,7 +28,8 @@ Status = Literal["일치", "불일치", "판단 불가"]
 class Evidence(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    role: Literal["합계", "구성요소"]
+    role: Literal["합계", "구성요소", "이번 공시", "전기 공시"]
+    rcept_no: str = ""            # 어느 공시의 숫자인가 (X05 처럼 공시 2개를 비교할 때 구분)
     term: str                     # 규칙 목록의 항 표기 (예: -Equity, ProfitLoss[NoncontrollingInterestsMember])
     concept: str
     label: str | None
@@ -65,6 +66,7 @@ class CheckResult(BaseModel):
 
 class Report(BaseModel):
     filing: FilingRef
+    prior_filing: FilingRef | None = None   # X05(연속성)에 쓴 전기 공시
     catalog_version: str
     engine_version: str
     created_at: str

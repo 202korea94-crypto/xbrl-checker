@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from app.engine.checks import check_equation
+from app.engine.checks import check_continuity, check_equation
 from app.engine.results import CheckResult, Report
 from app.models import FactSet
 from app.rules.loader import Catalog
@@ -38,26 +38,35 @@ def _same_check(a: CheckResult, b: CheckResult) -> bool:
     return (a.rule_id, a.equation, a.scope, a.period_end) == (b.rule_id, b.equation, b.scope, b.period_end)
 
 
-def check_liveness(catalog: Catalog, factset: FactSet, report: Report) -> SensitivityReport:
+def _bump(factset: FactSet, ev, delta) -> FactSet:
+    """근거 숫자 하나만 바꾼 복사본 (원본 Fact 는 frozen)."""
+    target = next(f for f in factset.facts
+                  if f.context_id == ev.context_id and f.concept == ev.concept and f.value == ev.value)
+    changed = target.model_copy(update={"value": target.value + delta})
+    return factset.model_copy(update={"facts": [changed if f is target else f for f in factset.facts]})
+
+
+def check_liveness(catalog: Catalog, factset: FactSet, report: Report, prior: FactSet | None = None) -> SensitivityReport:
     out = SensitivityReport()
     for result in report.results:
         if result.status != "일치":
             continue
         rule = catalog.get(result.rule_id)
-        eq = next(e for e in rule.equations if str(e) == result.equation)
         out.results_checked += 1
         delta = result.tolerance * 10 + 1
         for ev in result.evidence:
-            # 근거 숫자 하나만 바꾼 숫자 목록 (원본 Fact 는 frozen 이라 복사본을 만든다)
-            target = next(f for f in factset.facts
-                          if f.context_id == ev.context_id and f.concept == ev.concept and f.value == ev.value)
-            changed = target.model_copy(update={"value": target.value + delta})
-            facts = [changed if f is target else f for f in factset.facts]
             out.perturbations += 1
-            again = next((r for r in check_equation(rule, eq, facts) if _same_check(r, result)), None)
+            if rule.kind == "equation":
+                eq = next(e for e in rule.equations if str(e) == result.equation)
+                rerun = check_equation(rule, eq, _bump(factset, ev, delta).facts)
+            else:                                   # continuity: 바뀐 숫자가 속한 공시만 바꿔 다시 비교
+                cur = _bump(factset, ev, delta) if ev.role == "이번 공시" else factset
+                old = _bump(prior, ev, delta) if ev.role == "전기 공시" else prior
+                rerun = check_continuity(rule, cur, old)
+            again = next((r for r in rerun if _same_check(r, result)), None)
             if again is not None and again.status == "불일치":
                 out.caught += 1
             else:
                 out.dead.append(f"{result.rule_id} {result.scope} {result.period_end} {result.equation}: "
-                                f"{ev.term} 를 {delta:,} 바꿔도 {again.status if again else '결과 없음'}")
+                                f"{ev.role} {ev.term} 를 {delta:,} 바꿔도 {again.status if again else '결과 없음'}")
     return out

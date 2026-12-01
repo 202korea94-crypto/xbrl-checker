@@ -162,3 +162,62 @@ def test_liveness_flags_fragile_check():
     c = catalog(X01)
     s = check_liveness(c, fs, run(c, fs))
     assert not s.all_live and any("Equity" in d and "판단 불가" in d for d in s.dead)
+
+
+# ===== 2-5: X05 전기 숫자 연속성 (공시 2개) =====
+X05 = dict(id="X05", name="연속성", kind="continuity", severity="경고", description="d",
+           concepts=["ifrs-full:Assets", "ifrs-full:ProfitLoss"])
+E23 = date(2023, 12, 31)
+
+
+def filing(fy, *facts):
+    return FactSet(filing=FilingRef(corp_code="1", corp_name="테스트", fiscal_year=fy, rcept_no=f"R{fy}", sha256="0" * 64),
+                   facts=list(facts))
+
+
+def test_continuity_compares_every_overlapping_period():
+    cur = filing(2025,
+                 fact("Assets", 300 * M), fact("Assets", 250 * M, period=inst(E24)), fact("Assets", 200 * M, period=inst(E23)),
+                 fact("ProfitLoss", 40 * M, period=year(2025)), fact("ProfitLoss", 30 * M, period=year(2024)))
+    old = filing(2024,
+                 fact("Assets", 250 * M, period=inst(E24)), fact("Assets", 190 * M, period=inst(E23)),   # 2023년 말이 1,000만 원 다름
+                 fact("ProfitLoss", 30 * M, period=year(2024)))
+    rep = run(catalog(X05), cur, prior=old)
+    got = sorted((r.equation.split(" ")[0], r.period_end, r.status) for r in rep.results)
+    assert got == [("Assets", E23, "불일치"), ("Assets", E24, "일치"),          # 2025 숫자는 비교 대상 아님
+                   ("ProfitLoss", E24, "일치")]
+    bad = next(r for r in rep.results if r.status == "불일치")
+    assert bad.difference == 10 * M and "재작성" in bad.reason
+    assert {e.rcept_no for e in bad.evidence} == {"R2025", "R2024"}           # 어느 공시 숫자인지 기록
+    assert rep.prior_filing.fiscal_year == 2024
+
+
+def test_continuity_rounding_boundary():
+    """백만 원 단위 숫자 2개의 차이 100만 원은 반올림으로 설명됨 (허용오차 50만+50만)."""
+    cur = filing(2025, fact("Assets", 200 * M, period=inst(E23)))
+    old = filing(2024, fact("Assets", 199 * M, period=inst(E23)))
+    assert run(catalog(X05), cur, prior=old).results[0].status == "일치"
+
+
+def test_continuity_without_prior_is_reported():
+    rep = run(catalog(X05), filing(2025, fact("Assets", 1 * M)))
+    assert "X05" in rep.skipped_rules and "2024" in rep.skipped_rules["X05"]
+
+
+def test_wrong_prior_filing_is_refused():
+    with pytest.raises(ValueError, match="전기 공시"):
+        run(catalog(X05), filing(2025), prior=filing(2023))
+
+
+def test_continuity_missing_period_in_prior():
+    cur = filing(2025, fact("Assets", 200 * M, period=inst(E23)))
+    rep = run(catalog(X05), cur, prior=filing(2024))
+    assert rep.results[0].status == "판단 불가" and "숫자 없음" in rep.results[0].reason
+
+
+def test_continuity_liveness_both_sides():
+    cur = filing(2025, fact("Assets", 250 * M, period=inst(E24)))
+    old = filing(2024, fact("Assets", 250 * M, period=inst(E24)))
+    c = catalog(X05)
+    s = check_liveness(c, cur, run(c, cur, prior=old), prior=old)
+    assert (s.perturbations, s.caught) == (2, 2)                             # 이번 공시·전기 공시 양쪽 모두

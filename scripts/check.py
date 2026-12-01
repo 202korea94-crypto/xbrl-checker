@@ -36,11 +36,16 @@ def main(argv=None) -> int:
         print("data/facts/ 가 비어 있습니다. 먼저 python -m scripts.build_facts")
         return 1
     catalog = load_catalog()
-    for path in files:
-        factset = fact_store.load(path).factset
-        report = run(catalog, factset)
+    loaded = [fact_store.load(p).factset for p in files]
+    by_year = {(fs.filing.corp_code, fs.filing.fiscal_year): fs for fs in loaded}
+    for path, factset in zip(files, loaded):
+        # 같은 회사의 전년도 공시가 data/facts/ 에 있으면 X05(연속성)에 쓴다
+        prior = by_year.get((factset.filing.corp_code, factset.filing.fiscal_year - 1))
+        report = run(catalog, factset, prior=prior)
         f = factset.filing
         print(f"== {f.corp_name} {f.fiscal_year} (접수번호 {f.rcept_no}) · 규칙 {report.catalog_version} · 엔진 {report.engine_version}")
+        if prior is not None:
+            print(f"  전기 공시(X05 용): {prior.filing.fiscal_year} (접수번호 {prior.filing.rcept_no})")
         print(f"  {'규칙':4} {'일치':>4} {'불일치':>6} {'판단 불가':>9}")
         for rule_id, counts in report.summary().items():
             print(f"  {rule_id:4} {counts.get('일치', 0):>4} {counts.get('불일치', 0):>6} {counts.get('판단 불가', 0):>9}")
@@ -59,7 +64,7 @@ def main(argv=None) -> int:
             if r.reason:
                 print(f"       {r.reason}")
 
-        live = check_liveness(catalog, factset, report)
+        live = check_liveness(catalog, factset, report, prior)
         print(f"  민감도 검사: 일치 {live.results_checked}건의 근거 숫자 {live.perturbations}개를 하나씩 바꿔 "
               f"{live.caught}개 불일치로 잡힘 {'✅ 모두 살아 있는 검사' if live.all_live else '⚠ 약한 검사 있음'}")
         for d in live.dead[:5]:
