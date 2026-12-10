@@ -66,3 +66,14 @@ def test_continuity_pattern_labels_what_kind_of_difference():
     got = {r.equation.split(" ")[0]: r.pattern for r in run(catalog(X09), cur, prior=old).findings}
     assert got == {"ProvisionA": "행 뒤바뀜", "ProvisionB": "행 뒤바뀜", "DeferredTaxLiabilityAsset": "부호 반대",
                    "Revenue": "단위", "Cash": "기타"}
+
+
+X10 = dict(id="X10", name="decimals", kind="decimals", severity="경고", description="d")
+
+
+def test_decimals_contradiction_gs_case():
+    """GS건설형: 백만 원 반올림(-6)이라면서 값은 원 단위(692,595) → 모순. 백만 단위로 떨어지면 정상, 주식 수는 제외."""
+    fs = factset(fact("TreasuryShares", 692_595), fact("Assets", 300 * M), fact("IssuedCapital", 427_907_450_000, decimals="0"),
+                 fact("NumberOfShares", 692_595, unit="SHARES"))
+    rep = run(catalog(X10), fs)
+    assert [r.evidence[0].concept for r in rep.findings] == ["ifrs-full:TreasuryShares"]

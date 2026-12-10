@@ -107,7 +107,7 @@ def apply(factset: FactSet, kind: Kind, index: int, partner: int | None = None) 
     elif kind == "decimals":
         if f.decimals != -6:
             raise NotApplicable("decimals 가 -6 인 칸에만 심음")
-        changes, before, after = {index: f.model_copy(update={"decimals": 0})}, "-6", "0"
+        changes, before, after = {index: f.model_copy(update={"decimals": -9})}, "-6", "-9"
     elif kind == "오타":
         new = f.model_copy(update={"value": transpose_digits(f.value, f.decimals)})
         changes, before, after = {index: new}, f"{f.value:,}", f"{new.value:,}"

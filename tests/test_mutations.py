@@ -38,7 +38,7 @@ def test_swap_drop_decimals():
     dropped, _ = apply(fs, "누락", 1)
     assert len(dropped.facts) == 3
     dec, _ = apply(fs, "decimals", 1)
-    assert dec.facts[1].decimals == 0 and dec.facts[1].value == 120 * M
+    assert dec.facts[1].decimals == -9 and dec.facts[1].value == 120 * M
     with pytest.raises(NotApplicable):
         apply(factset(fact("Assets", 0)), "부호", 0)
 

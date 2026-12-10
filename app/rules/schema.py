@@ -9,6 +9,7 @@ app/rules/schema.py — 규칙 목록(catalog.yaml)의 모양 [③ 검사 층, 2
                 all_body: true 면 계정 목록 대신 '본문 숫자 전 계정' (X09, 3-1c)
   magnitude   : 원화 금액이 자산총계의 factor 배를 넘으면 이상 (단위 실수 탐지). X07 [3-1c]
   range       : 이 계정들은 min_value~max_value 안에 있어야 한다 (예: 지분율 0~1). X08 [3-1c]
+  decimals    : 금액이 스스로 밝힌 반올림 자리(decimals)보다 잘게 적혀 있으면 모순 (예: -6 인데 692,595원). X10 [3-1e]
 
 항(Term) 하나 = 숫자 하나를 찾는 조건
   concept : 계정 (접두어:이름)
@@ -107,7 +108,7 @@ class Rule(BaseModel):
 
     id: str
     name: str
-    kind: Literal["equation", "sign", "continuity", "magnitude", "range"]
+    kind: Literal["equation", "sign", "continuity", "magnitude", "range", "decimals"]
     severity: Literal["오류", "경고", "참고"]
     description: str
     equations: list[Equation] = Field(default_factory=list)     # equation 용
@@ -141,6 +142,8 @@ class Rule(BaseModel):
             raise ValueError(f"{self.id}: continuity 규칙은 concepts 또는 all_body: true 중 하나만")
         if self.kind == "magnitude" and (self.factor is None or self.factor <= 0 or self.concepts or self.equations):
             raise ValueError(f"{self.id}: magnitude 규칙은 factor(양수)만 채워야 합니다")
+        if self.kind == "decimals" and (self.concepts or self.equations):
+            raise ValueError(f"{self.id}: decimals 규칙은 모든 금액 칸에 적용 — concepts·equations 를 비워야 합니다")
         if self.kind == "range" and (self.min_value is None or self.max_value is None or self.min_value > self.max_value):
             raise ValueError(f"{self.id}: range 규칙은 min_value ≤ max_value 가 필요합니다")
         return self

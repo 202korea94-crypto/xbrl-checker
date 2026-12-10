@@ -12,6 +12,7 @@ continuity 규칙(X05, 2-5): 두 공시에 함께 있는 같은 기간·같은 s
 sign 규칙(X06, 2-6): 음수가 될 수 없는 계정의 본문 숫자가 음수인지 (check_sign)
 magnitude 규칙(X07, 3-1c): 원화 금액이 자산총계의 factor 배를 넘는지 (check_magnitude) — 주석 포함 모든 원화 칸
 range 규칙(X08, 3-1c): 지분율처럼 범위가 정해진 계정이 범위 밖인지 (check_range) — 주석 포함
+decimals 규칙(X10, 3-1e): 금액이 밝힌 반올림 자리와 값이 모순되는지 (check_decimals) — 주석 포함
 
 숫자 찾기 원칙
   - scope 가 같아야 한다 (연결 식엔 연결 숫자만 — 0-4 오탐의 교훈)
@@ -221,6 +222,31 @@ def check_range(rule: Rule, facts: list[Fact]) -> list[CheckResult]:
     return results
 
 
+def is_currency(unit: str) -> bool:
+    """통화 단위인가 (KRW, USD, EUR … ISO 3글자). 주식 수·비율·주당이익은 제외."""
+    return len(unit) == 3 and unit.isalpha() and unit.isupper()
+
+
+def check_decimals(rule: Rule, facts: list[Fact]) -> list[CheckResult]:
+    """X10: decimals 가 -6(백만 원 단위로 반올림했다)인데 값이 692,595원처럼 백만 원으로 떨어지지 않으면 모순.
+    둘 중 하나는 틀림 — 반올림 자리 표시(decimals)를 잘못 붙였거나, 단위를 바꾸지 않고 값을 넣었거나.
+    불일치만 남긴다 (X07 과 같은 이유). 근거: E3 GS건설 자기주식·자본금 12칸이 정정에서 -6 → 0 으로 고쳐짐."""
+    results = []
+    for f in facts:
+        if f.decimals is None or f.decimals > 0 or not is_currency(f.unit) or f.scope not in rule.scopes:
+            continue
+        step = Decimal(10) ** (-f.decimals)
+        if f.value % step != 0:
+            results.append(CheckResult(
+                rule_id=rule.id, rule_name=rule.name, severity=rule.severity,
+                equation=f"{f.name} [{f.context_id}] 는 {step:,} 단위로 떨어져야 함 (decimals {f.decimals})",
+                scope=f.scope, period_end=f.period.end, status="불일치", actual=f.value,
+                evidence=[_evidence("합계", Term(concept=f.concept), f)],
+                reason=f"{f.label or f.concept} {f.value:,} {f.unit} 인데 반올림 자리는 {step:,} — "
+                       f"decimals 를 잘못 붙였거나(정확한 값이면 0) 단위를 바꾸지 않고 입력했는지 확인"))
+    return results
+
+
 def run(catalog: Catalog, factset: FactSet, prior: FactSet | None = None) -> Report:
     """규칙 목록 전체를 공시 하나에 적용 (prior = 전년도 공시, X05 용).
     실행하지 못한 규칙은 '실행 안 함'으로 이유와 함께 기록 (조용히 빠지지 않게)."""
@@ -249,6 +275,8 @@ def run(catalog: Catalog, factset: FactSet, prior: FactSet | None = None) -> Rep
                 skipped[rule.id] = "본문 자산총계(원화)가 없어 기준을 정할 수 없음"
         elif rule.kind == "range":
             results.extend(check_range(rule, factset.facts))
+        elif rule.kind == "decimals":
+            results.extend(check_decimals(rule, factset.facts))
         else:
             skipped[rule.id] = "미구현"
     return Report(filing=factset.filing, prior_filing=prior.filing if prior else None,
