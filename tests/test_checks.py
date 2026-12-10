@@ -239,3 +239,56 @@ def test_continuity_liveness_both_sides():
     c = catalog(X05)
     s = check_liveness(c, cur, run(c, cur, prior=old), prior=old)
     assert (s.perturbations, s.caught) == (2, 2)                             # 이번 공시·전기 공시 양쪽 모두
+
+
+# ---- 0.3.0: 사용자 검토에서 찾은 '조용한 통과' 두 가지 ----
+X03_ATTR = dict(id="X03", name="귀속", kind="equation", severity="오류", description="d", equations=[{
+    "scopes": ["연결"], "total": "ifrs-full:ProfitLoss",
+    "parts": ["ifrs-full:ProfitLossAttributableToOwnersOfParent", "ifrs-full:ProfitLossAttributableToNoncontrollingInterests"]}])
+
+
+def test_different_period_is_never_used_to_match():
+    """연간 당기순이익 100 = 4분기(3개월) 지배 80 + 비지배 20 → 예전(0.2.x)엔 '일치'. 기간이 다르면 대사하지 않는다."""
+    rep = run(catalog(X03_ATTR), factset(
+        fact("ProfitLoss", 100 * M, period=year(2025)),
+        fact("ProfitLossAttributableToOwnersOfParent", 80 * M, period=year(2025, start_month=10)),
+        fact("ProfitLossAttributableToNoncontrollingInterests", 20 * M, period=year(2025, start_month=10))))
+    (r,) = [r for r in rep.results if r.period_end == E25]
+    assert r.status == "판단 불가" and "같은 기간" in r.reason and "2025-10-01" in r.reason
+
+
+def test_prior_duration_term_needs_prior_year_start():
+    """전기 항은 합계 기간을 1년 앞당긴 기간이어야 한다 (종료일만 맞는 다른 기간은 안 됨)."""
+    rule = dict(id="X98", name="전기", kind="equation", severity="오류", description="d", equations=[{
+        "scopes": ["연결"], "total": "ifrs-full:Revenue", "parts": [{"concept": "ifrs-full:CostOfSales", "period": "prior"}]}])
+    rep = run(catalog(rule), factset(fact("Revenue", 5 * M, period=year(2025)),
+                                     fact("CostOfSales", 5 * M, period=year(2024, start_month=7))))
+    assert [r.status for r in rep.results if r.period_end == E25] == ["판단 불가"]
+    rep = run(catalog(rule), factset(fact("Revenue", 5 * M, period=year(2025)), fact("CostOfSales", 5 * M, period=year(2024))))
+    assert [r.status for r in rep.results if r.period_end == E25] == ["일치"]
+
+
+def test_instant_total_takes_12_month_flow():
+    """합계가 시점(기말현금)이면 그 기말로 끝나는 12개월 증감만 쓴다."""
+    rule = dict(id="X04", name="현금", kind="equation", severity="오류", description="d", equations=[{
+        "total": "ifrs-full:CashAndCashEquivalents", "parts": ["ifrs-full:IncreaseDecreaseInCashAndCashEquivalents"]}])
+    rep = run(catalog(rule), factset(fact("CashAndCashEquivalents", 7 * M),
+                                     fact("IncreaseDecreaseInCashAndCashEquivalents", 7 * M, period=year(2025, start_month=10))))
+    assert [r.status for r in rep.results if r.scope == "연결"] == ["판단 불가"]
+
+
+def test_missing_total_is_reported_not_silent():
+    """부채·자본은 있는데 자산총계만 없으면 → 예전엔 결과 0건. 이제 '합계 누락'으로 남는다."""
+    rep = run(catalog(X01), factset(fact("Liabilities", 1 * M), fact("Equity", 2 * M)))
+    (r,) = rep.results
+    assert r.status == "판단 불가" and r.reason.startswith("합계 누락") and "Assets" in r.reason
+    assert {e.concept for e in r.evidence} == {"ifrs-full:Liabilities", "ifrs-full:Equity"}
+
+
+def test_missing_total_only_for_report_columns_and_when_parts_exist():
+    """3년치 재무상태표의 추가 열(전전기말)이나 식의 숫자가 하나도 없는 별도 재무제표는 누락으로 보지 않는다."""
+    rep = run(catalog(X01), factset(
+        fact("Assets", 3 * M), fact("Liabilities", 1 * M), fact("Equity", 2 * M),
+        fact("Assets", 3 * M, period=inst(E24)), fact("Liabilities", 1 * M, period=inst(E24)), fact("Equity", 2 * M, period=inst(E24)),
+        fact("Liabilities", 1 * M, period=inst(date(2023, 12, 31)))))
+    assert sorted(r.status for r in rep.results) == ["일치", "일치"]

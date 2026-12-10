@@ -151,6 +151,12 @@ cols[4].metric("일치", c["일치"])
 if res["skipped_rules"]:
     st.caption("실행 안 한 규칙: " + " · ".join(f"{k} ({v})" for k, v in res["skipped_rules"].items()))
 
+# 합계 누락은 '검사 자체를 못 한 것'이라 접힌 칸 밖에 따로 알린다 (검토자가 지나치지 않게) [0.3.0]
+missing = [u for u in res["undetermined"] if u["reason"].startswith("합계 누락")]
+if missing:
+    st.warning(f"합계 누락 {len(missing)}건 — 구성요소는 있는데 합계 숫자가 없어 **대사를 하지 못했습니다**. "
+               "아래 '판단 불가'를 펼쳐 확인하세요.")
+
 rows = finding_rows(res["findings"])
 if not rows:
     box("참고", "<b>불일치 없음.</b> 이 규칙들의 범위 안에서는 태깅 오류를 찾지 못했습니다. "
@@ -205,7 +211,9 @@ else:
 
 with st.expander(f"판단 불가 {len(res['undetermined'])}건 — 필요한 숫자가 없어 판단하지 않은 검사"):
     if res["undetermined"]:
-        grp = pd.DataFrame([{"규칙": u["rule_id"], "이유": u["reason"].split(" — ")[0][:80]} for u in res["undetermined"]])
+        und = sorted(res["undetermined"], key=lambda u: (not u["reason"].startswith("합계 누락"), u["rule_id"]))
+        grp = pd.DataFrame([{"규칙": u["rule_id"], "연결/별도": u["scope"], "기말": u["period_end"],
+                             "이유": u["reason"].split(" — ")[0][:90]} for u in und])
         st.dataframe(grp.value_counts().reset_index(name="건수"), hide_index=True, use_container_width=True)
         st.caption("X09 의 판단 불가는 대부분 '전년도 공시에 같은 계정이 없음' = 해마다 다른 계정으로 태깅한 칸 (재태깅 신호)")
 

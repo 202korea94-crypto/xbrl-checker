@@ -19,13 +19,17 @@ nonnegative 규칙(X11, 3-2b): 음수 금지 계정(DQC 0080)이 음수인지 (c
   - scope 가 같아야 한다 (연결 식엔 연결 숫자만 — 0-4 오탐의 교훈)
   - 조건(other_dims)이 규칙에 적힌 것과 '정확히' 같아야 한다 (본문 항은 조건 없음)
   - 단위는 합계와 같아야 한다
-  - 같은 기말에 기간이 다른 숫자가 여럿이면(예: 1년치·3개월치) 합계와 시작일이 같은 것을 고른다
+  - 기간(duration) 숫자는 시작일·종료일이 모두 맞아야 한다 [0.3.0]
+      합계가 기간이면 합계와 같은 기간(전기 항은 1년 앞당긴 기간), 합계가 시점이면 그 시점에 끝나는 1년(12개월).
+      같은 기간이 없으면 다른 기간(예: 4분기 3개월치)으로 대신하지 않고 → 판단 불가
+      (0.2.x 는 같은 시작일이 없으면 다른 기간 후보를 그대로 썼다 — 연간 합계와 분기 구성요소가 '일치'로 나온 버그)
   - 그래도 값이 다른 후보가 여럿이면 → 판단 불가 (임의로 고르지 않는다)
+  - 구성요소는 있는데 합계가 없으면(당기말·전기말) → 판단 불가 '합계 누락' [0.3.0] (예전엔 결과가 0건이라 조용히 사라졌다)
 """
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from app.engine.results import CheckResult, Evidence, Report
@@ -34,11 +38,26 @@ from app.models import Fact, FactSet
 from app.rules.loader import Catalog
 from app.rules.schema import Equation, Rule, Term
 
-ENGINE_VERSION = "0.2.1"
+ENGINE_VERSION = "0.3.0"
 
 
 def _prior_year_end(d: date) -> date:
     return d.replace(year=d.year - 1)
+
+
+def _year_earlier(d: date) -> date:
+    try:
+        return d.replace(year=d.year - 1)
+    except ValueError:                      # 2월 29일
+        return d.replace(year=d.year - 1, day=28)
+
+
+def expected_start(like: Fact, term: Term, target_end: date) -> date:
+    """이 항이 기간(duration) 숫자라면 시작일이 언제여야 하는가.
+    합계가 기간이면 합계의 시작일(전기 항은 1년 앞), 합계가 시점이면 target_end 에 끝나는 12개월의 첫날."""
+    if like.period.kind == "duration":
+        return _year_earlier(like.period.start) if term.period == "prior" else like.period.start
+    return _year_earlier(target_end) + timedelta(days=1)
 
 
 def find_one(facts: list[Fact], term: Term, scope: str, end: date, like: Fact) -> tuple[Fact | None, str]:
@@ -49,9 +68,14 @@ def find_one(facts: list[Fact], term: Term, scope: str, end: date, like: Fact) -
              and f.period.end == target_end and f.unit == like.unit]
     if not cands:
         return None, f"{term} ({scope} {target_end}) 숫자 없음"
-    if like.period.kind == "duration" and term.period == "current":
-        same_start = [f for f in cands if f.period.kind == "duration" and f.period.start == like.period.start]
-        cands = same_start or cands
+    # 기간 숫자는 시작일까지 맞아야 같은 기간이다 — 다른 기간으로 대신 맞추지 않는다 [0.3.0]
+    start = expected_start(like, term, target_end)
+    same = [f for f in cands if f.period.kind == "instant" or f.period.start == start]
+    if not same:
+        others = ", ".join(sorted({str(f.period) for f in cands})[:4])
+        return None, (f"{term} ({scope}) 같은 기간({start}~{target_end}) 숫자 없음 — "
+                      f"다른 기간 숫자만 있음: {others} (기간이 다르면 대사하지 않음)")
+    cands = same
     if len({f.value for f in cands}) > 1:
         values = ", ".join(f"{f.value:,}({f.period})" for f in cands[:4])
         return None, f"{term} ({scope} {target_end}) 후보가 여럿이고 값이 다름: {values}"
@@ -64,11 +88,36 @@ def _evidence(role: str, term: Term, f: Fact, rcept_no: str = "") -> Evidence:
                     rcept_no=rcept_no)
 
 
-def check_equation(rule: Rule, eq: Equation, facts: list[Fact]) -> list[CheckResult]:
+def missing_totals(rule: Rule, eq: Equation, facts: list[Fact], scope: str, ends: set[date],
+                   have: set[date]) -> list[CheckResult]:
+    """구성요소(당기 항)는 있는데 합계가 없는 기말 → 판단 불가 '합계 누락'.
+    ends 는 사업보고서가 반드시 보여 주는 기말(당기말·전기말)만 — 3년치 재무상태표 같은 추가 열에서 헛경보가 나지 않게."""
+    out = []
+    for end in sorted(ends - have, reverse=True):
+        found = [(t, f) for t in eq.parts if t.period == "current"
+                 for f in facts if f.concept == t.concept and f.scope == scope
+                 and f.other_dims == t.dims_key and f.period.end == end]
+        if not found:
+            continue                        # 식의 숫자가 하나도 없음 → 이 기말엔 해당 없음
+        out.append(CheckResult(
+            rule_id=rule.id, rule_name=rule.name, severity=rule.severity, equation=str(eq), note=eq.note,
+            scope=scope, period_end=end, status="판단 불가",
+            evidence=[_evidence("구성요소", t, f) for t, f in found],
+            reason=f"합계 누락: {eq.total} ({scope} {end}) 숫자가 없어 대사 불가 — 구성요소는 있음 "
+                   f"({', '.join(sorted({t.concept.split(':')[1] for t, _ in found}))}). "
+                   + ("자본변동표의 그 열(조건)이 없거나 다른 멤버로 태깅됐는지 확인" if eq.total.dims
+                      else "합계 태그가 빠졌거나 다른 계정으로 태깅됐는지 확인")))
+    return out
+
+
+def check_equation(rule: Rule, eq: Equation, facts: list[Fact], ends: set[date] | None = None) -> list[CheckResult]:
+    """ends: 합계 누락을 확인할 기말들 (run 이 당기말·전기말을 넘긴다. None 이면 확인 안 함 — 민감도 재검사용)."""
     results = []
     for scope in eq.scopes:
         totals = [f for f in facts if f.concept == eq.total.concept and f.scope == scope
                   and f.other_dims == eq.total.dims_key]
+        if ends:
+            results.extend(missing_totals(rule, eq, facts, scope, ends, {f.period.end for f in totals}))
         for total in sorted(totals, key=lambda f: f.period.end, reverse=True):
             base = dict(rule_id=rule.id, rule_name=rule.name, severity=rule.severity, equation=str(eq),
                         note=eq.note, scope=scope, period_end=total.period.end)
@@ -277,6 +326,12 @@ def check_nonnegative(rule: Rule, facts: list[Fact]) -> list[CheckResult]:
     return results
 
 
+def report_ends(factset: FactSet) -> set[date]:
+    """사업보고서가 반드시 보여 주는 기말: 당기말·전기말 (12월 결산 기준 — 이 프로젝트의 대상)."""
+    y = factset.filing.fiscal_year
+    return {date(y, 12, 31), date(y - 1, 12, 31)}
+
+
 def run(catalog: Catalog, factset: FactSet, prior: FactSet | None = None) -> Report:
     """규칙 목록 전체를 공시 하나에 적용 (prior = 전년도 공시, X05 용).
     실행하지 못한 규칙은 '실행 안 함'으로 이유와 함께 기록 (조용히 빠지지 않게)."""
@@ -289,7 +344,7 @@ def run(catalog: Catalog, factset: FactSet, prior: FactSet | None = None) -> Rep
     for rule in catalog.rules:
         if rule.kind == "equation":
             for eq in rule.equations:
-                results.extend(check_equation(rule, eq, factset.facts))
+                results.extend(check_equation(rule, eq, factset.facts, ends=report_ends(factset)))
         elif rule.kind == "continuity":
             if prior is None:
                 skipped[rule.id] = (f"전기({factset.filing.fiscal_year - 1}) 공시 없음 — "
