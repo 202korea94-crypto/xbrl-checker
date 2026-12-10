@@ -130,3 +130,21 @@ def test_validate_endpoint_end_to_end(dirs):
         assert client.get("/jobs/없는번호").status_code == 404
     finally:
         app.dependency_overrides.clear()
+
+
+def test_builder_child_process_writes_utf8(monkeypatch, tmp_path):
+    """Windows: 출력을 파이프로 받으면 자식 파이썬이 cp949 로 쓰다 '—' 에서 멈춤 → UTF-8 을 강제하는지."""
+    import subprocess
+
+    from app.service import pipeline
+
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen.update(kw)
+        return subprocess.CompletedProcess(cmd, 1, "", "실패")
+
+    monkeypatch.setattr(pipeline.subprocess, "run", fake_run)
+    with pytest.raises(PipelineError):
+        pipeline.default_builder(tmp_path / "x.zip")
+    assert seen["env"]["PYTHONIOENCODING"] == "utf-8" and seen["encoding"] == "utf-8"

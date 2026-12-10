@@ -16,6 +16,7 @@ app/service/pipeline.py — 공시 하나를 받아 읽고 검사하는 전체 �
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from collections.abc import Callable
@@ -74,7 +75,10 @@ def default_fetcher(query: str, year: int) -> Path:
 def default_builder(zip_path: Path) -> Path:
     """Arelle 로 읽기 — 별도 프로세스에서 scripts.build_facts 실행 (위 설명). 실패하면 출력 끝부분을 이유로."""
     out = fact_store.facts_path(zip_path, FACTS_DIR)
-    proc = subprocess.run([sys.executable, "-m", "scripts.build_facts", str(zip_path)], cwd=ROOT,
+    # 출력을 파이프로 받으면 Windows 의 파이썬은 기본 글자 표(cp949)로 쓰려다 '—' 같은 글자에서 멈춘다 (5-1 실사용에서 발생).
+    # 자식 프로세스가 UTF-8 로 쓰도록 지정하고, 우리도 UTF-8 로 읽는다.
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+    proc = subprocess.run([sys.executable, "-m", "scripts.build_facts", str(zip_path)], cwd=ROOT, env=env,
                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
     if proc.returncode != 0 or not out.exists():
         tail = (proc.stdout + proc.stderr).strip().splitlines()[-3:]

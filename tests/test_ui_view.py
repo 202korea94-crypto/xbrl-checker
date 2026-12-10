@@ -1,0 +1,40 @@
+"""화면용 변환 함수 테스트 — 색(의심·경고·참고), 금액 표기, 정렬, 사람이 확인할 일."""
+
+from ui.view import counts, finding_rows, headline, members, money, todo, tone
+
+
+def F(rule="X11", sev="경고", pattern="", diff=None, ev=None):
+    return {"rule_id": rule, "rule_name": "규칙", "severity": sev, "status": "불일치", "scope": "연결",
+            "period_end": "2024-12-31", "equation": "", "pattern": pattern, "difference": diff, "reason": "",
+            "evidence": ev or [{"role": "합계", "concept": "ifrs-full:PurchaseOfTreasuryShares", "label": "자기주식의 취득",
+                                "value": "-1811775000000", "period": "2024", "context_id": "C_ifrs-full_X_ifrs-full_FooMember",
+                                "rcept_no": ""}]}
+
+
+def test_money_reads_like_a_statement():
+    assert money("-1811775000000") == "-1,811,775백만 원"
+    assert money("692595") == "692,595원"           # 백만 원으로 안 떨어지면 원 단위 그대로 (X10 사례)
+    assert money("0.52") == "0.52" and money(None) == "–"
+
+
+def test_tone_puts_strong_patterns_first():
+    assert tone(F(sev="오류")) == "의심"
+    assert tone(F(rule="X09", sev="참고", pattern="부호 반대")) == "의심"      # 등급은 참고여도 모양이 강하면 꼭 확인
+    assert tone(F()) == "경고" and tone(F(rule="X09", sev="참고", pattern="기타")) == "참고"
+    rows = finding_rows([F(), F(rule="X09", sev="참고", pattern="부호 반대"), F(rule="X09", sev="참고", pattern="소액")])
+    assert [r["구분"] for r in rows] == ["⚠ 꼭 확인", "확인 권장", "참고"]
+
+
+def test_todo_and_headline():
+    assert "어느 해가 틀렸는지" in todo(F(rule="X09", pattern="부호 반대")) and "부호" in todo(F())
+    two = F(rule="X09", ev=[{"role": "이번 공시", "concept": "c", "label": "자기주식의 취득", "value": "1811775000000",
+                             "period": "", "context_id": "", "rcept_no": "A"},
+                            {"role": "전기 공시", "concept": "c", "label": "자기주식의 취득", "value": "-1811775000000",
+                             "period": "", "context_id": "", "rcept_no": "B"}])
+    assert headline(two) == "자기주식의 취득 — 이번 공시 1,811,775백만 원 / 전년도 공시 -1,811,775백만 원"
+    assert members("CFY2025_ifrs-full_ConsolidatedMember_ifrs-full_ConstructionInProgressMember") == ["ConstructionInProgressMember"]
+
+
+def test_counts():
+    res = {"findings": [F(), F(sev="오류")], "undetermined": [{}], "summary": {"X01": {"일치": 6}, "X11": {"불일치": 2}}}
+    assert counts(res) == {"의심": 1, "경고": 1, "참고": 0, "판단 불가": 1, "일치": 6}

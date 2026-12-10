@@ -19,3 +19,6 @@ pytest>=8
 # 4-1: API 서버 — FastAPI(주소·입출력 모양 정의, /docs 자동 설명서) + uvicorn(실제로 요청을 받는 서버 프로그램)
 fastapi>=0.115
 uvicorn[standard]>=0.30
+
+# 5-1: 검토자용 결과 화면 (JET 과 같은 Streamlit) — 화면은 창구(API)만 부르고 검사 엔진은 직접 쓰지 않음
+streamlit>=1.40
