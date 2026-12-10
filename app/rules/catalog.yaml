@@ -75,6 +75,9 @@ rules:
           - [dart:CashAndCashEquivalentsAtBeginningOfPeriodCf,
              ifrs-full:IncreaseDecreaseInCashAndCashEquivalentsBeforeEffectOfExchangeRateChanges,
              ifrs-full:EffectOfExchangeRateChangesOnCashAndCashEquivalents]
+          # 환율효과가 없는 회사는 그 행 자체가 없음 (현대에버다임 별도) → 기초 + 환율효과 전 증감 = 기말
+          - [dart:CashAndCashEquivalentsAtBeginningOfPeriodCf,
+             ifrs-full:IncreaseDecreaseInCashAndCashEquivalentsBeforeEffectOfExchangeRateChanges]
       - note: 현금흐름표 기초현금 = 전기말 재무상태표 현금및현금성자산
         total: dart:CashAndCashEquivalentsAtBeginningOfPeriodCf
         parts:

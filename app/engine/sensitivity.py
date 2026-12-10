@@ -62,7 +62,9 @@ def check_liveness(catalog: Catalog, factset: FactSet, report: Report, prior: Fa
             elif rule.kind == "range":
                 rerun = check_range(rule, _bump(factset, ev, delta).facts)
             elif rule.kind == "equation":
-                eq = next(e for e in rule.equations if str(e) == result.equation)
+                # 결과의 식은 원래 식이거나 대체식(alt_parts) — 어느 쪽이든 그 식이 속한 Equation 을 찾는다 (0.3.1)
+                eq = next(e for e in rule.equations
+                          if result.equation in {e.formula(g) for g in [e.parts, *e.alt_parts]})
                 rerun = check_equation(rule, eq, _bump(factset, ev, delta).facts)
             else:                                   # continuity: 바뀐 숫자가 속한 공시만 바꿔 다시 비교
                 cur = _bump(factset, ev, delta) if ev.role == "이번 공시" else factset

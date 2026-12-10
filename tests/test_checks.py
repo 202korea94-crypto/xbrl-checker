@@ -342,3 +342,18 @@ def test_six_month_fiscal_period_uses_previous_balance_sheet_date():
         fact("CashAndCashEquivalents", 99 * M, period=inst(date(2023, 12, 31)))))       # 1년 전 — 쓰면 안 됨
     assert {(r.equation.split(" ")[0], r.status) for r in rep.results if r.period_end == E24} == {
         ("CashAndCashEquivalentsAtEndOfPeriodCf", "일치"), ("CashAndCashEquivalentsAtBeginningOfPeriodCf", "일치")}
+
+
+def test_liveness_works_for_alternative_formula():
+    """대체식으로 일치한 결과도 민감도 검사가 돌아야 한다 (PC 실행에서 StopIteration 으로 멈춘 버그)."""
+    fs = factset(
+        fact("Assets", 9 * M), fact("Assets", 9 * M, period=inst(E24)),
+        fact("dart:CashAndCashEquivalentsAtEndOfPeriodCf", 100 * M),
+        fact("dart:CashAndCashEquivalentsAtBeginningOfPeriodCf", 80 * M),
+        fact("IncreaseDecreaseInCashAndCashEquivalentsBeforeEffectOfExchangeRateChanges", 15 * M, period=year(2025)),
+        fact("EffectOfExchangeRateChangesOnCashAndCashEquivalents", 5 * M, period=year(2025)),
+        fact("CashAndCashEquivalents", 80 * M, period=inst(E24)))
+    cat = catalog(CASH)
+    rep = run(cat, fs)
+    live = check_liveness(cat, fs, rep)
+    assert live.results_checked >= 1 and not live.dead
