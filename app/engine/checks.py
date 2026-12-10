@@ -38,7 +38,7 @@ from app.models import Fact, FactSet
 from app.rules.loader import Catalog
 from app.rules.schema import Equation, Rule, Term
 
-ENGINE_VERSION = "0.3.1"
+ENGINE_VERSION = "0.3.2"
 
 
 def _year_earlier(d: date) -> date:
@@ -76,6 +76,16 @@ class Calendar:
     def earliest(self) -> date | None:
         return self.ends[0] if self.ends else None
 
+    def fallback_start(self, end: date) -> date:
+        """직전 기말이 없는 가장 이른 열의 기간 시작일 — 기말 간격(보통 12개월, 리츠는 6개월)으로 추정.
+        E12: 이리츠코크렙 2023-12-31 열은 앞 기말이 공시에 없어 12개월로 보다가 판단 불가."""
+        months = 12
+        if len(self.ends) >= 2:
+            a, b = self.ends[-2], self.ends[-1]
+            months = (b.year * 12 + b.month) - (a.year * 12 + a.month) or 12
+        nxt = end + timedelta(days=1)
+        return _months_back(nxt, months) if nxt.day == 1 else _year_earlier(end) + timedelta(days=1)
+
 
 OUT_OF_RANGE = "범위 밖"
 
@@ -90,7 +100,7 @@ def target_period(like: Fact, term: Term, cal: Calendar) -> tuple[date | None, d
         if p.kind == "duration":
             return p.start, p.end
         prev = cal.prev_end(p.end)
-        return (prev + timedelta(days=1) if prev else _year_earlier(p.end) + timedelta(days=1)), p.end
+        return (prev + timedelta(days=1) if prev else cal.fallback_start(p.end)), p.end
     if p.kind == "duration":
         end = p.start - timedelta(days=1)
         return _months_back(p.start, _months(p.start, p.end)), end

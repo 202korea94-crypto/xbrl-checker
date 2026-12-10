@@ -357,3 +357,16 @@ def test_liveness_works_for_alternative_formula():
     rep = run(cat, fs)
     live = check_liveness(cat, fs, rep)
     assert live.results_checked >= 1 and not live.dead
+
+
+def test_earliest_column_of_six_month_filer_uses_six_month_flow():
+    """리츠의 가장 이른 열(앞 기말이 공시에 없음)도 기말 간격(6개월)으로 기간을 정한다 (E12 이리츠코크렙 판단 불가 2건)."""
+    J24, D23 = date(2024, 6, 30), date(2023, 12, 31)
+    rep = run(catalog(CASH), factset(
+        fact("Assets", 9 * M, period=inst(E24)), fact("Assets", 9 * M, period=inst(J24)), fact("Assets", 9 * M, period=inst(D23)),
+        fact("dart:CashAndCashEquivalentsAtEndOfPeriodCf", 30 * M, period=inst(D23)),
+        fact("dart:CashAndCashEquivalentsAtBeginningOfPeriodCf", 20 * M, period=inst(D23)),
+        fact("IncreaseDecreaseInCashAndCashEquivalents", 10 * M,
+             period=Period(kind="duration", start=date(2023, 7, 1), end=D23))))
+    got = [r.status for r in rep.results if r.period_end == D23 and r.equation.startswith("CashAndCashEquivalentsAtEnd")]
+    assert got == ["일치"]
