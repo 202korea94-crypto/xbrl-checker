@@ -77,3 +77,14 @@ def test_decimals_contradiction_gs_case():
                  fact("NumberOfShares", 692_595, unit="SHARES"))
     rep = run(catalog(X10), fs)
     assert [r.evidence[0].concept for r in rep.findings] == ["ifrs-full:TreasuryShares"]
+
+
+def test_continuity_allows_rounding_accumulation_when_decimals_differ():
+    """GS건설형: 작년 공시는 원 단위(decimals 0), 올해 공시는 백만 원(-6). 백만 원 총계는 반올림된 항목들의 합이라
+    원 단위 값과 100만 원 넘게 차이 날 수 있음 → 반올림 단위 2배까지는 일치. 그 이상은 그대로 불일치."""
+    from app.models import Fact
+    cur = filing(2025, fact("Assets", 13_137_701 * M, period=inst(E24)), fact("Equity", 500 * M, period=inst(E24)))
+    old = filing(2024, fact("Assets", 13_137_701 * M + 1_184_616, period=inst(E24), decimals="0"),
+                 fact("Equity", 500 * M + 5_000_000, period=inst(E24), decimals="0"))
+    got = {r.equation.split(" ")[0]: r.status for r in run(catalog(X09), cur, prior=old).results}
+    assert got == {"Assets": "일치", "Equity": "불일치"}

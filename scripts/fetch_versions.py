@@ -3,8 +3,9 @@ scripts/fetch_versions.py — 정정된 사업보고서의 '모든 버전'(원�
 
 사용:
   python -m scripts.fetch_versions 375500 006360 --year 2025      # 종목코드(추천) 또는 정확한 회사명
-  python -m scripts.fetch_versions --preset            # 정정사유에 'XBRL 오류'가 확인된 회사 묶음 (아래 PRESET)
-  python -m scripts.fetch_versions --preset --with-prior   # + 전년도 사업보고서(최종본)도 data/raw/ 에 → X05·X09 용 [3-1c]
+  python -m scripts.fetch_versions --preset            # 1차 묶음 5곳 (아래 PRESETS["1"])
+  python -m scripts.fetch_versions --preset 2 --with-prior   # 3-2 추가 11곳 + 전년도 사업보고서 (X05·X09 용)
+  python -m scripts.fetch_versions --preset all --with-prior
 
 왜?
   정정본에서 고쳐진 칸 = "실제로 틀렸던 칸"(진짜 정답). 원본에 체커를 돌려 그 칸을 미리 잡았는지 재면
@@ -29,15 +30,32 @@ from scripts.fetch import fetch
 # 다른 대화의 정정사유 분석(2026-12-09)에서 'XBRL 태깅 오류' 또는 '단위·통화 오류'로 정정한 것이 확인된 회사 중 일부.
 # 재무제표 자체를 재작성한 회사(삼성에피스홀딩스·부방·디와이디)는 제외 — 그건 태깅 오류가 아님.
 # DART 의 회사명 표기가 영문/한글로 갈릴 수 있어(예: DL이앤씨) 종목코드로 지정한다.
-PRESET = ["375500",   # DL이앤씨   — 2차 정정 "XBRL 상의 단순 오기 정정", 300칸
-          "006360",   # GS건설     — XBRL 태깅 오류
-          "005420",   # 코스모화학 — XBRL 태깅 오류 + 단위·통화 오류
-          "237690",   # 에스티팜   — 단위·통화 오류
-          "365340"]   # 성일하이텍 — 단위·통화 오류
+# (종목코드, 기대하는 회사명). 종목코드를 잘못 적으면 엉뚱한 회사를 받게 되므로, 받은 회사명이 기대와 다르면 건너뛴다.
+PRESETS = {
+    "1": [("375500", "DL이앤씨"),      # 2차 정정 "XBRL 상의 단순 오기 정정", 300칸
+          ("006360", "GS건설"),        # XBRL 태깅 오류
+          ("005420", "코스모화학"),    # XBRL 태깅 오류 + 단위·통화 오류
+          ("237690", "에스티팜"),      # 단위·통화 오류
+          ("365340", "성일하이텍")],   # 단위·통화 오류
+    # 3-2: 같은 정정사유 분석에서 XBRL 태깅 오류(8곳)·단위·통화 오류(3곳)가 확인된 나머지 회사
+    "2": [("036530", "SNT홀딩스"), ("001570", "금양"), ("099320", "쎄트렉아이"), ("002030", "아세아"),
+          ("119610", "인터로조"), ("053620", "태양"), ("008420", "문배철강"), ("041440", "현대에버다임"),
+          ("091580", "상신이디피"), ("088260", "이리츠코크렙"), ("005070", "코스모신소재")],
+}
+PRESET = [code for code, _ in PRESETS["1"]]          # 예전 이름 (호환)
 
 
-def fetch_versions(query: str, year: int, client: DartClient, out_dir) -> list[dict]:
+def same_name(actual: str, expected: str) -> bool:
+    """DART 표기와 기대 이름이 같은 회사인가 — 공백·(주)·대소문자 차이는 무시."""
+    norm = lambda x: x.replace(" ", "").replace("(주)", "").replace("㈜", "").lower()
+    a, e = norm(actual), norm(expected)
+    return a == e or e in a or a in e
+
+
+def fetch_versions(query: str, year: int, client: DartClient, out_dir, expected: str | None = None) -> list[dict]:
     corp = client.find_corp(query)
+    if expected and not same_name(corp.corp_name, expected):
+        raise DartError("100", f"종목코드 {query} 는 '{corp.corp_name}' — 기대한 '{expected}' 와 달라 건너뜀 (코드를 확인하세요)")
     versions = client.list_annual_versions(corp, year)
     rows = []
     for i, filing in enumerate(versions):
@@ -94,10 +112,13 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="정정된 사업보고서의 모든 버전 XBRL 받기")
     p.add_argument("queries", nargs="*", help="회사명(정확히) 또는 종목코드")
     p.add_argument("--year", type=int, default=2025)
-    p.add_argument("--preset", action="store_true", help=f"미리 정한 회사 묶음: {', '.join(PRESET)}")
+    p.add_argument("--preset", nargs="?", const="1", choices=[*PRESETS, "all"],
+                   help="미리 정한 회사 묶음: 1(5곳) / 2(11곳) / all")
     p.add_argument("--with-prior", action="store_true", help="전년도 사업보고서(최종 정정본)도 받기 — 연속성 규칙용")
     args = p.parse_args(argv)
-    queries = args.queries + (PRESET if args.preset else [])
+    chosen = [] if not args.preset else (
+        [x for k in PRESETS for x in PRESETS[k]] if args.preset == "all" else PRESETS[args.preset])
+    queries = [(q, None) for q in args.queries] + chosen
     if not queries:
         p.print_help()
         return 1
@@ -108,9 +129,9 @@ def main(argv=None) -> int:
         print(f"[실패] {e}")
         return 1
     out_dir = settings.raw_dir / "versions"
-    for q in queries:
+    for q, expected in queries:
         try:
-            rows = fetch_versions(q, args.year, client, out_dir)
+            rows = fetch_versions(q, args.year, client, out_dir, expected)
         except DartError as e:
             print(f"[실패] {q}: {e}")
             continue

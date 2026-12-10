@@ -33,7 +33,7 @@ from app.models import Fact, FactSet
 from app.rules.loader import Catalog
 from app.rules.schema import Equation, Rule, Term
 
-ENGINE_VERSION = "0.2.0"
+ENGINE_VERSION = "0.2.1"
 
 
 def _prior_year_end(d: date) -> date:
@@ -159,13 +159,21 @@ def check_continuity(rule: Rule, current: FactSet, prior: FactSet) -> list[Check
                 continue
             other = cands[0]
             c = compare(f, [(other, 1)])
+            consistent, tol = c.consistent, c.tolerance
+            # 두 공시의 반올림 자리가 다르면(예: 한 해는 원 단위, 다음 해는 백만 원) 백만 원 합계는 '반올림된 항목들의 합'이라
+            # 원 단위 정확한 값과 반올림 단위의 1~2배까지 차이 날 수 있다 (3-2: GS건설 X05 7건, X09 '소액' 다수)
+            if not consistent and f.decimals != other.decimals:
+                known = [d for d in (f.decimals, other.decimals) if d is not None]
+                if known:
+                    tol = c.tolerance + 2 * Decimal(10) ** (-min(known))
+                    consistent = abs(c.difference) <= tol
             pattern, reason = "", ""
-            if not c.consistent:
+            if not consistent:
                 pattern, why = continuity_pattern(f, other, mine_by, prior_by_value)
                 reason = f"{prior.filing.fiscal_year} 공시와 {c.difference:,} 다름 [{pattern}] — {why}"
-            results.append(CheckResult(**base, status="일치" if c.consistent else "불일치", pattern=pattern,
+            results.append(CheckResult(**base, status="일치" if consistent else "불일치", pattern=pattern,
                                        actual=c.actual, expected=c.expected, difference=c.difference,
-                                       tolerance=c.tolerance, excess=c.excess, reason=reason,
+                                       tolerance=tol, excess=max(abs(c.difference) - tol, Decimal(0)), reason=reason,
                                        evidence=[ev_mine, _evidence("전기 공시", term, other, prior.filing.rcept_no)]))
     return results
 

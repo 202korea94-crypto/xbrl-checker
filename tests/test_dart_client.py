@@ -156,3 +156,18 @@ def test_prior_falls_back_to_older_version_when_latest_has_no_xbrl(tmp_path):
     c = DartClient(KEY, http=httpx.Client(transport=httpx.MockTransport(handler)))
     msg = fetch_prior("005930", 2025, c, tmp_path)
     assert "이 버전 사용" in msg and (tmp_path / "00126380_2025_20260310000001.zip").exists()
+
+
+def test_preset_code_with_wrong_expected_name_is_skipped(tmp_path):
+    """종목코드를 잘못 적어 다른 회사가 나오면 받지 않는다 (엉뚱한 회사를 정답지에 섞지 않게)."""
+    from scripts.fetch_versions import fetch_versions, same_name
+    assert same_name("SNT홀딩스", "SNT홀딩스") and same_name("(주)금양", "금양") and not same_name("삼성전자", "금양")
+    with pytest.raises(DartError, match="기대한"):
+        fetch_versions("005930", 2025, fake_dart(), tmp_path, expected="금양")
+
+
+def test_corp_list_is_downloaded_once():
+    calls = []
+    c = fake_dart(calls=calls)
+    c.find_corp("005930"), c.find_corp("000660")
+    assert calls.count("/api/corpCode.xml") == 1

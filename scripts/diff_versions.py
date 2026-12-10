@@ -81,6 +81,10 @@ def main(argv=None) -> int:
         total.update({"바뀐 칸": len(changes), "탐지": v["탐지"], "신호": v["신호"], "범위 안": v['탐지'] + v['신호'] + v['놓침(범위 안)'],
                       "원본 불일치": len(rep_o.findings), "사라짐": len(fixed)})
         total.update(Counter(f"종류:{c.kind}" for c in changes))
+        total.update(Counter(f"경보:{r.rule_id}" for r in rep_o.findings))
+        total.update(Counter(f"사라짐:{r.rule_id}" for r in fixed))
+        total.update(Counter(f"탐지종류:{c['change']['kind']}" for c in rows if c["verdict"] == "탐지"))
+        total["회사"] += 1
         by_rule = Counter(r.rule_id for r in rep_o.findings)
         pats = Counter(r.pattern for r in rep_o.findings if r.pattern)
         caught_by = Counter(rid for r in rows if r["verdict"] == "탐지" for rid in
@@ -118,6 +122,14 @@ def main(argv=None) -> int:
     print(f"\n   합계: 바뀐 칸 {total['바뀐 칸']:,} · 그중 규칙 범위 안 {total['범위 안']} · 탐지 {total['탐지']} · 신호 {total['신호']}")
     print(f"   원본 불일치 {total['원본 불일치']}건 중 정정 후 사라짐 {total['사라짐']}건")
     print("   바뀐 칸 종류: " + ", ".join(f"{k} {kinds[k]}" for k in KINDS if kinds[k]))
+    # 3-2: 회사가 늘어나면 '규칙별로' 봐야 한다 — 어느 규칙의 경보가 실제 정정과 맞았나
+    print(f"\n   [규칙별] 회사 {total['회사']}곳 · 원본 경보 → 정정 후 사라진 경보 (= 회사가 실제로 고친 곳을 짚음)")
+    for rid in sorted({k.split(":")[1] for k in total if k.startswith("경보:")}):
+        n, fx = total[f"경보:{rid}"], total[f"사라짐:{rid}"]
+        print(f"     {rid}  경보 {n:4}  사라짐 {fx:4}  ({fx / n:5.0%})")
+    print("   [바뀐 칸 종류별 탐지] " + ", ".join(
+        f"{k} {total['탐지종류:' + k]}/{kinds[k]}" for k in KINDS if kinds[k]))
+    print("   * X09 경보는 정정이 '이번 공시'만 고치므로 사라짐 비율이 낮게 나옴 — 모양(행 뒤바뀜·부호 반대)을 함께 볼 것 (E5·E6)")
     OUTPUT_DIR.mkdir(exist_ok=True)
     out = OUTPUT_DIR / "corrections_eval.json"
     out.write_text(json.dumps({"catalog_version": catalog.version, "companies": saved}, ensure_ascii=False, indent=1),

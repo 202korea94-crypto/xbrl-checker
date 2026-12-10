@@ -64,6 +64,7 @@ class DartClient:
             raise ValueError("DART 인증키가 없습니다. .env 의 DART_API_KEY 를 확인하세요.")
         self._key = api_key
         self._http = http or httpx.Client(timeout=60)
+        self._corps: list[Corp] | None = None      # 회사 목록은 한 번만 받는다 (여러 회사를 연달아 받을 때 호출 절약)
 
     def _get(self, endpoint: str, **params) -> httpx.Response:
         """GET 요청. 실패해도 URL(=인증키 포함)이 에러 메시지에 나오지 않게 감싼다."""
@@ -100,11 +101,13 @@ class DartClient:
     def find_corp(self, query: str) -> Corp:
         """회사명(정확히 일치) 또는 종목코드(6자리)로 회사를 찾는다.
         이름이 같은 회사가 여럿이면 상장사(종목코드 있음)를 우선하고, 그래도 여럿이면 에러 (잘못 고르지 않게)."""
-        z = self._zip_or_error(self._get("corpCode.xml"), "corpCode.xml")
-        root = ElementTree.fromstring(z.read(z.namelist()[0]))
-        corps = [Corp(corp_code=e.findtext("corp_code", "").strip(), corp_name=e.findtext("corp_name", "").strip(),
-                      stock_code=(e.findtext("stock_code") or "").strip())
-                 for e in root.iter("list")]
+        if self._corps is None:
+            z = self._zip_or_error(self._get("corpCode.xml"), "corpCode.xml")
+            root = ElementTree.fromstring(z.read(z.namelist()[0]))
+            self._corps = [Corp(corp_code=e.findtext("corp_code", "").strip(), corp_name=e.findtext("corp_name", "").strip(),
+                                stock_code=(e.findtext("stock_code") or "").strip())
+                           for e in root.iter("list")]
+        corps = self._corps
         q = query.strip()
         hits = [c for c in corps if c.stock_code == q] if q.isdigit() else [c for c in corps if c.corp_name == q]
         if len(hits) > 1:
