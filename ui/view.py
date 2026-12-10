@@ -113,3 +113,42 @@ def counts(result: dict) -> dict[str, int]:
     out["판단 불가"] = len(result["undetermined"])
     out["일치"] = sum(v.get("일치", 0) for v in result["summary"].values())
     return out
+
+
+# ---- 5-2: 원래 표 모양 ----
+def table_unit(rows: list[dict]) -> tuple[int, str]:
+    """표 전체를 백만 원으로 보여 줄 수 있으면 백만 원, 아니면 원 (표 안에서 단위를 섞지 않는다)."""
+    vals = [Decimal(r["value"]) for r in rows if r.get("value") not in (None, "")]
+    if vals and all(v % 1_000_000 == 0 for v in vals):
+        return 1_000_000, "백만 원"
+    return 1, "원"
+
+
+def acct(v: str | None, scale: int, flip: bool = False) -> str:
+    """회계 표기: 음수는 괄호. flip=True 면 괄호 설정(음수 라벨)을 반영한 '화면 표시' 값."""
+    if v in (None, ""):
+        return ""
+    d = Decimal(v) / scale * (-1 if flip else 1)
+    s = f"{abs(d):,.0f}" if d == d.to_integral_value() else f"{abs(d):,}"
+    return f"({s})" if d < 0 else s
+
+
+def table_html(t: dict) -> str:
+    """표 하나를 HTML 로. 문제의 행은 장미색, 입력값과 화면 표시가 다른 행(괄호 설정)은 표시 칸에 밑줄."""
+    scale, unit = table_unit(t["rows"])
+    esc = lambda x: (x or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    body = []
+    for r in t["rows"]:
+        bg = f"background:{COLORS['의심']};font-weight:600;" if r["flagged"] else ""
+        shown = acct(r["value"], scale, r["negated"])
+        mark = ' style="text-decoration:underline dotted"' if r["negated"] and r["value"] else ""
+        label = ("&nbsp;" * 4 * r["depth"]) + esc(r["label"]) + (" (기초)" if r["period_start"] else "")
+        body.append(f'<tr style="{bg}"><td>{label}</td><td style="text-align:right">{acct(r["value"], scale)}</td>'
+                    f'<td style="text-align:right"{mark}>{shown}</td></tr>')
+    return (f'<div style="font-weight:600;margin:4px 0">{esc(t["which"])} · {esc(t["title"])}</div>'
+            f'<div style="font-size:0.8rem;color:#5b6670;margin-bottom:4px">접수번호 {esc(t["rcept_no"])} · 단위 {unit}'
+            f'{" · 표의 일부(문제의 행 앞뒤)" if t["trimmed"] else ""}</div>'
+            '<table style="width:100%;border-collapse:collapse;font-size:0.9rem;font-variant-numeric:tabular-nums">'
+            '<tr style="border-bottom:1px solid #999"><th style="text-align:left">계정</th>'
+            '<th style="text-align:right">입력값</th><th style="text-align:right">화면 표시</th></tr>'
+            + "".join(body) + "</table>")

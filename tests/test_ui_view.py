@@ -38,3 +38,15 @@ def test_todo_and_headline():
 def test_counts():
     res = {"findings": [F(), F(sev="오류")], "undetermined": [{}], "summary": {"X01": {"일치": 6}, "X11": {"불일치": 2}}}
     assert counts(res) == {"의심": 1, "경고": 1, "참고": 0, "판단 불가": 1, "일치": 6}
+
+
+def test_table_shows_input_and_display_side_by_side():
+    from ui.view import acct, table_html, table_unit
+    rows = [{"concept": "a", "label": "배당금 지급", "depth": 0, "value": "10888749000000", "negated": True,
+             "flagged": False, "period_start": False},
+            {"concept": "b", "label": "자기주식의 취득", "depth": 0, "value": "-1811775000000", "negated": False,
+             "flagged": True, "period_start": False}]
+    assert table_unit(rows) == (1_000_000, "백만 원")
+    assert acct("-1811775000000", 1_000_000) == "(1,811,775)" and acct("10888749000000", 1_000_000, flip=True) == "(10,888,749)"
+    html = table_html({"which": "전년도 공시", "title": "[D520000] 현금흐름표", "rcept_no": "R", "trimmed": False, "rows": rows})
+    assert html.count("(1,811,775)") == 2 and "#fbe8ec" in html             # 문제의 행 강조, 입력·표시 모두 괄호

@@ -13,6 +13,7 @@ app/api/main.py — FastAPI 앱 [⑤ 창구 층, 4-1]
   GET  /jobs/{job_id}    상태와 결과 (4-2) — 서버를 다시 켠 뒤에도 끝난 작업은 저장 파일에서 찾아 줌 (4-3)
   GET  /reports          저장된 검사 결과 목록 (회사·연도로 거르기) (4-3)
   GET  /reports/{id}     저장된 검사 결과 하나 (4-3)
+  GET  /reports/{id}/findings/{n}/tables   n번째 불일치의 근거 숫자를 원래 표 모양으로 (5-2)
 
 설계 메모
   - 규칙 목록은 서버가 켜질 때 한 번 읽는다(get_catalog 를 캐시). 매 요청마다 YAML·CSV 를 읽을 필요가 없다.
@@ -30,10 +31,12 @@ from fastapi import Depends, FastAPI, HTTPException, Query, status
 
 from app.api.jobs import Job, JobQueue
 from app.api.schemas import (EvidenceOut, FilingOut, FindingOut, Health, JobAccepted, JobOut, RuleDetail, RuleList,
-                             RuleSummary, ValidateRequest, ValidationResult)
+                             RuleSummary, TableOut, TableRowOut, ValidateRequest, ValidationResult)
+from app.sources import fact_store
+from app.sources.presentation import table_for
 from app.engine.results import CheckResult, Report
 from app.api.store import ReportStore, ReportSummary, StoredReport
-from app.service.pipeline import Pipeline
+from app.service.pipeline import Pipeline, locate
 from app.engine.checks import ENGINE_VERSION
 from app.rules.loader import Catalog, load_catalog
 from app.rules.schema import Rule
@@ -171,3 +174,34 @@ def get_report(report_id: str, store: StoreDep) -> StoredReport:
     if saved is None:
         raise HTTPException(status_code=404, detail=f"결과 '{report_id}' 가 없습니다")
     return saved
+
+
+@app.get("/reports/{report_id}/findings/{n}/tables", response_model=list[TableOut],
+         summary="불일치 하나의 근거 숫자를 공시의 원래 표 모양으로 (앞뒤 행과 함께)",
+         responses={404: {"description": "없는 결과·번호, 또는 원본 공시 파일이 이 PC 에 없음"}})
+def finding_tables(report_id: str, n: int, store: StoreDep) -> list[TableOut]:
+    saved = store.get(report_id)
+    if saved is None or saved.result is None or not 0 <= n < len(saved.result.findings):
+        raise HTTPException(status_code=404, detail="없는 결과 또는 번호")
+    finding, this = saved.result.findings[n], saved.result.filing.rcept_no
+    tables: dict[tuple[str, str], TableOut] = {}
+    for ev in finding.evidence[:6]:                            # 근거가 많아도 표는 몇 개면 충분
+        rcept = ev.rcept_no or this
+        found = locate(rcept)
+        if found is None:
+            continue
+        zip_path, facts_path = found
+        t = table_for(zip_path, fact_store.load(facts_path).factset, ev.concept, ev.context_id)
+        if t is None:
+            continue
+        key = (rcept, t.role)
+        if key in tables:                                      # 같은 표에 근거가 여럿이면 표시만 더함
+            for row in tables[key].rows:
+                row.flagged = row.flagged or (row.concept == ev.concept and not row.period_start)
+            continue
+        tables[key] = TableOut(rcept_no=rcept, which="이번 공시" if rcept == this else "전년도 공시", role=t.role,
+                               title=t.title, trimmed=t.trimmed,
+                               rows=[TableRowOut(**vars(r)) for r in t.rows])
+    if not tables:
+        raise HTTPException(status_code=404, detail="원본 공시 파일(data/raw)이나 숫자 파일(data/facts)이 이 PC 에 없습니다")
+    return sorted(tables.values(), key=lambda t: t.which != "이번 공시")

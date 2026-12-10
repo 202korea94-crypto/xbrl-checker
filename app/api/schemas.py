@@ -115,3 +115,24 @@ class JobOut(BaseModel):
     error: str | None
     notes: list[str]
     result: ValidationResult | None
+
+
+
+# ---- 5-2: 문제의 숫자를 표 모양으로 ----
+class TableRowOut(BaseModel):
+    concept: str
+    label: str
+    depth: int = Field(description="들여쓰기 단계 (0 = 그 묶음의 맨 위)")
+    value: str | None = Field(description="XBRL 에 입력된 값 (원 단위). 같은 열(같은 context)의 값")
+    negated: bool = Field(description="괄호로 보이게 설정된 행 (음수 라벨) — 화면 표시 = 입력값 × -1")
+    flagged: bool = Field(description="이 검사 결과의 근거 숫자인가")
+    period_start: bool = Field(description="증감표의 '기초' 행")
+
+
+class TableOut(BaseModel):
+    rcept_no: str
+    which: str = Field(description="이번 공시 / 전년도 공시")
+    role: str
+    title: str
+    trimmed: bool
+    rows: list[TableRowOut]

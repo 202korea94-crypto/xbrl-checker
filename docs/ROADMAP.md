@@ -79,6 +79,9 @@
 ## 5단계 — 검토자용 결과 화면 (Streamlit)
 - [x] 5-1 첫 화면 `ui/app.py` — 창구(API)만 부름. 검사 요청·진행 표시·지난 결과, 요약 숫자, 불일치 표(꼭 확인 → 확인 권장 → 참고 색 구분),
       고른 항목의 근거 숫자·'사람이 확인할 것'·원본 위치. 실행: `uvicorn app.api.main:app` + `streamlit run ui/app.py`
+- [x] 5-2 '공시의 원래 표에서 보기' — 표시 링크베이스(_pre.xml)로 근거 숫자가 있는 표를 앞뒤 행과 함께 다시 그림.
+      입력값과 화면 표시(괄호 설정 반영)를 나란히 → 부호 오류가 '표시는 같고 입력만 다름'으로 바로 보임.
+      `app/sources/presentation.py`, `GET /reports/{id}/findings/{n}/tables`
 
 ## 6단계 이후 — 다시 잘게 쪼갬
 - 주석 ↔ 본문 대사, 감사보고서 ↔ XBRL 대사, AI 태깅 추천 + Python 검증, 화면

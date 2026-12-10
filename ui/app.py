@@ -22,7 +22,7 @@ import pandas as pd
 import streamlit as st
 
 from ui.client import API_URL, ApiClient, ApiUnavailable
-from ui.view import COLORS, counts, finding_rows, headline, members, money, todo, tone
+from ui.view import COLORS, counts, finding_rows, headline, members, money, table_html, todo, tone
 
 st.set_page_config(page_title="XBRL 태깅 검사", page_icon="🔎", layout="wide")
 st.markdown(f"""
@@ -169,6 +169,18 @@ else:
         box(t, f"<b>{esc(f['rule_id'])} {esc(f['rule_name'])}</b> · {esc(f['scope'])} · {esc(f['period_end'])}"
                f"{' · 모양: <b>' + esc(f['pattern']) + '</b>' if f.get('pattern') else ''}<br>{esc(f['reason'])}")
         box("사람", f"<b>사람이 확인할 것</b><br>{esc(todo(f))}")
+
+        # 5-2: 원래 표 모양 — 회계사가 앞뒤 행과 함께 검산·판단할 수 있게
+        st.markdown("**공시의 원래 표에서 보기**")
+        try:
+            tbls = client.tables(rep["report_id"], shown[picked]["_i"])
+            tcols = st.columns(len(tbls[:2]))
+            for col, t in zip(tcols, tbls[:2]):
+                col.markdown(table_html(t), unsafe_allow_html=True)
+            st.caption("입력값 = XBRL 에 실제로 들어간 숫자 · 화면 표시 = 괄호 설정(음수 라벨)을 반영한 모양 (점선 밑줄 행). "
+                       "XBRL 은 비용·유출·감소도 양수로 입력하고 괄호는 설정으로 붙이는 게 원칙.")
+        except ApiUnavailable as e:
+            st.caption(f"표를 불러오지 못함: {e}")
 
         ev = pd.DataFrame([{
             "역할": e["role"], "계정": e.get("label") or e["concept"], "값": money(e["value"]), "기간": e["period"],

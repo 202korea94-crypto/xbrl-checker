@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -130,3 +131,13 @@ class Pipeline:
                 notes.append(f"전년도({year - 1}) 공시 없이 검사 — X05·X09 실행 안 함: {e}")
         step("검사")
         return run(self.catalog, cur.factset, prior=prior), notes
+
+
+def locate(rcept_no: str, raw_dir: Path | None = None, facts_dir: Path = FACTS_DIR) -> tuple[Path, Path] | None:
+    """접수번호 → (원본 zip, 읽은 숫자 파일). 정정 버전 폴더(versions/)까지 찾는다. 결과 화면의 '표로 보기'용 [5-2]."""
+    if not re.fullmatch(r"\d{14}", rcept_no or ""):
+        return None
+    raw_dir = raw_dir or get_settings().raw_dir
+    zips = sorted(raw_dir.rglob(f"*_{rcept_no}.zip"))
+    facts = sorted(facts_dir.rglob(f"*_{rcept_no}.facts.json"))
+    return (zips[0], facts[0]) if zips and facts else None

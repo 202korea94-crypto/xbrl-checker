@@ -53,3 +53,7 @@ class ApiClient:
 
     def report(self, report_id: str) -> dict:
         return self._call("GET", f"/reports/{report_id}")
+
+    def tables(self, report_id: str, n: int) -> list[dict]:
+        """n번째 불일치의 근거를 원래 표 모양으로 [5-2]."""
+        return self._call("GET", f"/reports/{report_id}/findings/{n}/tables")
