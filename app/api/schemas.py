@@ -42,3 +42,76 @@ class RuleList(BaseModel):
     catalog_version: str
     engine_version: str
     rules: list[RuleSummary]
+
+
+# ---- 4-2: 검사 요청과 결과 ----
+class ValidateRequest(BaseModel):
+    corp: str = Field(min_length=1, max_length=40, description="종목코드 6자리(추천), DART 고유번호 8자리 또는 정확한 회사명",
+                      examples=["005930"])
+    year: int = Field(ge=2015, le=2100, description="사업연도", examples=[2025])
+    with_prior: bool = Field(True, description="전년도 공시도 준비해 연속성 규칙(X05·X09)까지 돌릴지")
+    refresh: bool = Field(False, description="이미 받은 공시가 있어도 DART 에서 다시 받기 (새 정정공시 확인용)")
+
+
+class JobAccepted(BaseModel):
+    job_id: str
+    status: str
+    queued_position: int = Field(description="대기 줄에서 몇 번째 (0 = 이미 진행 중)")
+    duplicate: bool = Field(description="같은 요청이 이미 대기·진행 중이라 그 작업을 돌려줬는가")
+    check_url: str = Field(description="결과 확인 주소")
+
+
+class EvidenceOut(BaseModel):
+    role: str
+    concept: str
+    label: str | None
+    value: str
+    period: str
+    context_id: str = Field(description="원본 .xbrl 에서 이 숫자를 찾는 열쇠")
+    rcept_no: str = ""
+
+
+class FindingOut(BaseModel):
+    rule_id: str
+    rule_name: str
+    severity: str
+    status: str = Field(description="불일치 또는 판단 불가")
+    scope: str
+    period_end: str
+    equation: str
+    pattern: str = ""
+    difference: str | None = None
+    reason: str
+    evidence: list[EvidenceOut]
+
+
+class FilingOut(BaseModel):
+    corp_code: str
+    corp_name: str
+    fiscal_year: int
+    rcept_no: str
+
+
+class ValidationResult(BaseModel):
+    filing: FilingOut
+    prior_filing: FilingOut | None
+    catalog_version: str
+    engine_version: str
+    summary: dict[str, dict[str, int]] = Field(description="규칙별 일치·불일치·판단 불가 개수")
+    skipped_rules: dict[str, str]
+    findings: list[FindingOut] = Field(description="불일치 — 사람이 볼 것 (등급 오류 → 경고 → 참고 순)")
+    undetermined: list[FindingOut] = Field(description="판단 불가 — 필요한 숫자가 없거나 하나로 정해지지 않음")
+
+
+class JobOut(BaseModel):
+    job_id: str
+    status: str = Field(description="대기 / 진행 / 완료 / 실패")
+    step: str = Field(description="진행 중인 단계: 받기 / 읽기 / 검사")
+    queued_position: int
+    corp: str
+    year: int
+    created_at: str
+    finished_at: str | None
+    error: str | None
+    notes: list[str]
+    result: ValidationResult | None

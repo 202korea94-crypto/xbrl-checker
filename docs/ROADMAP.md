@@ -69,7 +69,9 @@
 
 ## 4단계 — 창구 (FastAPI)
 - [x] 4-1 `/health`, `/rules`, `/rules/{id}` — `app/api/` (창구용 모양은 엔진 모델과 분리), `uvicorn app.api.main:app --reload` → `/docs`
-- [ ] 4-2 `/validate` (Arelle은 한 프로세스에 한 세션 → 요청을 줄 세워 처리)
+- [x] 4-2 `POST /validate` → 접수번호, `GET /jobs/{id}` → 상태·결과
+      `app/service/pipeline.py`: 받기(이미 받았으면 재사용) → 읽기(이미 읽었으면 재사용, 아니면 Arelle 을 별도 프로세스로) → 검사
+      `app/api/jobs.py`: 일꾼 하나가 줄에서 하나씩 처리 (Arelle 동시 실행 방지), 같은 요청 중복 방지
 - [ ] 4-3 `/reports/{id}` 와 결과 저장
 
 ## 5단계 이후 — 4단계를 마친 뒤 다시 잘게 쪼갬

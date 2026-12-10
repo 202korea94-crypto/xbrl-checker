@@ -1,0 +1,128 @@
+"""
+app/service/pipeline.py — 공시 하나를 받아 읽고 검사하는 전체 흐름 [4-2]
+
+  ① 받기  : data/raw/ 에 이미 받은 공시가 있으면 그대로, 없으면 DART 에서 (인증키 필요)
+  ② 읽기  : data/facts/ 에 이미 읽은 숫자가 있으면 그대로, 없으면 Arelle 로 읽기 — '별도 프로세스'로 실행
+  ③ 검사  : 규칙 목록 전체 (전년도 공시도 같은 방식으로 준비되면 X05·X09 포함)
+
+왜 Arelle 을 별도 프로세스(subprocess)로 돌리나?
+  - Arelle 은 한 프로세스 안에서 세션을 하나만 열 수 있다(0-4). 서버 프로세스 안에서 돌리면 요청이 겹칠 때 충돌한다.
+  - 공시마다 새 프로세스를 띄우면 그 제약이 아예 사라지고, Arelle 이 멈추거나 메모리를 많이 써도 서버는 멀쩡하다.
+  - 대신 동시에 여러 개를 띄우면 PC 가 버겁다 → 일을 '줄'에 세워 하나씩 처리한다 (app/api/jobs.py).
+
+받기·읽기 함수는 바꿔 끼울 수 있다(fetcher, builder) → 테스트에서는 DART·Arelle 없이 흐름만 검사.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from app.engine.checks import run
+from app.engine.results import Report
+from app.models import FactSet
+from app.rules.loader import Catalog
+from app.settings import ROOT, get_settings
+from app.sources import fact_store
+
+FACTS_DIR = ROOT / "data" / "facts"
+Step = Callable[[str], None]          # 진행 단계 알림 ("받기", "읽기", "검사")
+
+
+class PipelineError(Exception):
+    """사람에게 보여 줄 수 있는 실패 (인증키 없음, 공시 없음, Arelle 실패 등). 키·주소는 넣지 않는다."""
+
+
+@dataclass
+class Prepared:
+    factset: FactSet
+    zip_path: Path
+    notes: list[str] = field(default_factory=list)
+
+
+def find_local_zip(query: str, year: int, raw_dir: Path) -> Path | None:
+    """이미 받은 공시 찾기: data/raw/*.json 기록의 종목코드·고유번호·회사명과 맞춰 본다."""
+    q = query.strip()
+    for meta_path in sorted(raw_dir.glob(f"*_{year}_*.json"), reverse=True):     # 최신 접수번호부터
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        corp = meta.get("corp", {})
+        if q in (corp.get("stock_code"), corp.get("corp_code"), corp.get("corp_name")) and meta.get("fiscal_year") == year:
+            zip_path = raw_dir / meta["zip_file"]
+            if zip_path.exists():
+                return zip_path
+    return None
+
+
+def default_fetcher(query: str, year: int) -> Path:
+    """DART 에서 받기 (scripts.fetch 재사용). 인증키가 없으면 사람이 읽을 수 있는 실패로."""
+    from app.sources.dart_client import DartError
+    from scripts.fetch import fetch
+    settings = get_settings()
+    if not settings.has_dart_key():
+        raise PipelineError("DART 인증키가 없어 새 공시를 받을 수 없습니다 (.env 의 DART_API_KEY). 이미 받은 공시만 검사 가능")
+    try:
+        meta = fetch(query, year)
+    except (DartError, ValueError) as e:
+        raise PipelineError(str(e)) from None
+    return settings.raw_dir / meta["zip_file"]
+
+
+def default_builder(zip_path: Path) -> Path:
+    """Arelle 로 읽기 — 별도 프로세스에서 scripts.build_facts 실행 (위 설명). 실패하면 출력 끝부분을 이유로."""
+    out = fact_store.facts_path(zip_path, FACTS_DIR)
+    proc = subprocess.run([sys.executable, "-m", "scripts.build_facts", str(zip_path)], cwd=ROOT,
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
+    if proc.returncode != 0 or not out.exists():
+        tail = (proc.stdout + proc.stderr).strip().splitlines()[-3:]
+        raise PipelineError("XBRL 읽기 실패: " + " / ".join(tail))
+    return out
+
+
+class Pipeline:
+    def __init__(self, catalog: Catalog, fetcher: Callable[[str, int], Path] = default_fetcher,
+                 builder: Callable[[Path], Path] = default_builder, raw_dir: Path | None = None,
+                 facts_dir: Path = FACTS_DIR):
+        self.catalog, self.fetcher, self.builder = catalog, fetcher, builder
+        self.raw_dir = raw_dir or get_settings().raw_dir
+        self.facts_dir = facts_dir
+
+    def prepare(self, query: str, year: int, refresh: bool, step: Step) -> Prepared:
+        notes = []
+        step("받기")
+        zip_path = None if refresh else find_local_zip(query, year, self.raw_dir)
+        if zip_path is None:
+            zip_path = self.fetcher(query, year)
+        else:
+            notes.append(f"이미 받은 공시 사용: {zip_path.name} (최신 정정 확인은 refresh=true)")
+        step("읽기")
+        facts_path = fact_store.facts_path(zip_path, self.facts_dir)
+        try:
+            stored = fact_store.load(facts_path, zip_path) if facts_path.exists() else None
+        except fact_store.StaleFactsError as e:
+            notes.append(f"저장된 숫자를 다시 읽음: {e}")
+            stored = None
+        if stored is None:
+            self.builder(zip_path)
+            stored = fact_store.load(facts_path, zip_path)
+        else:
+            notes.append("이미 읽은 숫자 사용 (Arelle 생략)")
+        return Prepared(stored.factset, zip_path, notes)
+
+    def validate(self, query: str, year: int, with_prior: bool = True, refresh: bool = False,
+                 step: Step = lambda s: None) -> tuple[Report, list[str]]:
+        cur = self.prepare(query, year, refresh, step)
+        notes = list(cur.notes)
+        prior = None
+        if with_prior:
+            try:
+                p = self.prepare(cur.factset.filing.corp_code, year - 1, refresh, step)
+                prior = p.factset
+                notes += [f"전년도: {n}" for n in p.notes]
+            except PipelineError as e:
+                notes.append(f"전년도({year - 1}) 공시 없이 검사 — X05·X09 실행 안 함: {e}")
+        step("검사")
+        return run(self.catalog, cur.factset, prior=prior), notes

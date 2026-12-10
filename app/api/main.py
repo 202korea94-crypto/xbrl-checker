@@ -5,10 +5,12 @@ app/api/main.py — FastAPI 앱 [⑤ 창구 층, 4-1]
   uvicorn app.api.main:app --reload
   → 브라우저에서 http://127.0.0.1:8000/docs  (주소마다 '실행해 보기' 버튼이 있는 설명서가 자동으로 생김)
 
-지금 있는 창구 (4-1)
-  GET /health          서버가 살아 있나 + 어떤 엔진·규칙 버전인가
-  GET /rules           규칙 목록 (한 줄씩)
-  GET /rules/{id}      규칙 하나의 전체 내용 (설명, 대상 계정 전부)
+지금 있는 창구
+  GET  /health           서버가 살아 있나 + 어떤 엔진·규칙 버전인가 (4-1)
+  GET  /rules            규칙 목록 (한 줄씩) (4-1)
+  GET  /rules/{id}       규칙 하나의 전체 내용 (설명, 대상 계정 전부) (4-1)
+  POST /validate         검사 요청 → 접수번호 (바로 돌려줌, 실제 일은 줄에서 하나씩) (4-2)
+  GET  /jobs/{job_id}    상태와 결과 (4-2)
 
 설계 메모
   - 규칙 목록은 서버가 켜질 때 한 번 읽는다(get_catalog 를 캐시). 매 요청마다 YAML·CSV 를 읽을 필요가 없다.
@@ -22,9 +24,13 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, status
 
-from app.api.schemas import Health, RuleDetail, RuleList, RuleSummary
+from app.api.jobs import Job, JobQueue
+from app.api.schemas import (EvidenceOut, FilingOut, FindingOut, Health, JobAccepted, JobOut, RuleDetail, RuleList,
+                             RuleSummary, ValidateRequest, ValidationResult)
+from app.engine.results import CheckResult, Report
+from app.service.pipeline import Pipeline
 from app.engine.checks import ENGINE_VERSION
 from app.rules.loader import Catalog, load_catalog
 from app.rules.schema import Rule
@@ -70,3 +76,63 @@ def get_rule(rule_id: str, catalog: CatalogDep) -> RuleDetail:
         raise HTTPException(status_code=404, detail=f"규칙 '{rule_id}' 이 없습니다. 있는 규칙: "
                                                     f"{', '.join(r.id for r in catalog.rules)}")
     return RuleDetail(**_summary(rule), description=rule.description.strip(), concepts=rule.concepts)
+
+
+# ---- 4-2: 검사 요청 ----
+@lru_cache
+def get_jobs() -> JobQueue:
+    """서버에 일꾼 줄은 하나만. 처음 쓰일 때 만들고 일꾼을 켠다."""
+    jobs = JobQueue(Pipeline(get_catalog()))
+    jobs.start()
+    return jobs
+
+
+JobsDep = Annotated[JobQueue, Depends(get_jobs)]
+SEVERITY_ORDER = {"오류": 0, "경고": 1, "참고": 2}
+
+
+def _filing(f) -> FilingOut | None:
+    return None if f is None else FilingOut(corp_code=f.corp_code, corp_name=f.corp_name,
+                                            fiscal_year=f.fiscal_year, rcept_no=f.rcept_no)
+
+
+def _finding(r: CheckResult) -> FindingOut:
+    return FindingOut(rule_id=r.rule_id, rule_name=r.rule_name, severity=r.severity, status=r.status, scope=r.scope,
+                      period_end=str(r.period_end), equation=r.equation, pattern=r.pattern,
+                      difference=None if r.difference is None else str(r.difference), reason=r.reason,
+                      evidence=[EvidenceOut(role=e.role, concept=e.concept, label=e.label, value=str(e.value),
+                                            period=e.period, context_id=e.context_id, rcept_no=e.rcept_no)
+                                for e in r.evidence])
+
+
+def to_result(report: Report) -> ValidationResult:
+    """엔진 결과(Report) → 바깥과 약속한 모양. '일치' 수백 건은 개수만, 사람이 볼 것만 목록으로."""
+    found = sorted(report.findings, key=lambda r: (SEVERITY_ORDER.get(r.severity, 9), r.rule_id, r.scope))
+    undecided = [r for r in report.results if r.status == "판단 불가"]
+    return ValidationResult(filing=_filing(report.filing), prior_filing=_filing(report.prior_filing),
+                            catalog_version=report.catalog_version, engine_version=report.engine_version,
+                            summary=report.summary(), skipped_rules=report.skipped_rules,
+                            findings=[_finding(r) for r in found], undetermined=[_finding(r) for r in undecided])
+
+
+def _job_out(job: Job, jobs: JobQueue) -> JobOut:
+    return JobOut(job_id=job.job_id, status=job.status, step=job.step, queued_position=jobs.position(job.job_id),
+                  corp=job.query, year=job.year, created_at=job.created_at, finished_at=job.finished_at,
+                  error=job.error, notes=job.notes, result=to_result(job.report) if job.report else None)
+
+
+@app.post("/validate", response_model=JobAccepted, status_code=status.HTTP_202_ACCEPTED,
+          summary="검사 요청 (접수번호를 바로 돌려줌)")
+def validate(req: ValidateRequest, jobs: JobsDep) -> JobAccepted:
+    job, created = jobs.submit(req.corp.strip(), req.year, req.with_prior, req.refresh)
+    return JobAccepted(job_id=job.job_id, status=job.status, queued_position=jobs.position(job.job_id),
+                       duplicate=not created, check_url=f"/jobs/{job.job_id}")
+
+
+@app.get("/jobs/{job_id}", response_model=JobOut, summary="검사 상태와 결과",
+         responses={404: {"description": "없는 접수번호 (서버를 다시 켜면 사라짐 — 4-3 에서 파일로 저장)"}})
+def get_job(job_id: str, jobs: JobsDep) -> JobOut:
+    job = jobs.jobs.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"접수번호 '{job_id}' 가 없습니다")
+    return _job_out(job, jobs)
