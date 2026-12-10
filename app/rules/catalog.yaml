@@ -1,7 +1,7 @@
 # 검증 규칙 목록 — 코드가 아니라 데이터로 관리한다 (추가·수정은 이 파일만, 형식은 app/rules/schema.py)
 #
 # 버전: 규칙을 바꾸면 올린다. 검증 결과마다 이 버전이 기록된다 (어떤 규칙으로 검사했는지 재수행 기록).
-version: "2026.12-4"
+version: "2026.12-5"
 
 rules:
   - id: X01
@@ -69,6 +69,12 @@ rules:
       - note: 기초 + 증감(환율효과 반영 후) = 기말
         total: dart:CashAndCashEquivalentsAtEndOfPeriodCf
         parts: [dart:CashAndCashEquivalentsAtBeginningOfPeriodCf, ifrs-full:IncreaseDecreaseInCashAndCashEquivalents]
+        # 대체식 (2026.12-5, E12): 환율효과 반영 후 증감을 따로 태깅하지 않고 '환율효과 전 증감 + 환율효과'로 나눈 회사
+        # (DL이앤씨·에스티팜·에코프로 연결 등 — 예전엔 '증감 숫자 없음' 판단 불가)
+        alt_parts:
+          - [dart:CashAndCashEquivalentsAtBeginningOfPeriodCf,
+             ifrs-full:IncreaseDecreaseInCashAndCashEquivalentsBeforeEffectOfExchangeRateChanges,
+             ifrs-full:EffectOfExchangeRateChangesOnCashAndCashEquivalents]
       - note: 현금흐름표 기초현금 = 전기말 재무상태표 현금및현금성자산
         total: dart:CashAndCashEquivalentsAtBeginningOfPeriodCf
         parts:

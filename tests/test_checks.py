@@ -292,3 +292,53 @@ def test_missing_total_only_for_report_columns_and_when_parts_exist():
         fact("Assets", 3 * M, period=inst(E24)), fact("Liabilities", 1 * M, period=inst(E24)), fact("Equity", 2 * M, period=inst(E24)),
         fact("Liabilities", 1 * M, period=inst(date(2023, 12, 31)))))
     assert sorted(r.status for r in rep.results) == ["일치", "일치"]
+
+
+# ---- 0.3.1: E11 에서 본 잡음 세 가지 ----
+CASH = dict(id="X04", name="현금", kind="equation", severity="오류", description="d", equations=[
+    {"scopes": ["연결"], "total": "dart:CashAndCashEquivalentsAtEndOfPeriodCf",
+     "parts": ["dart:CashAndCashEquivalentsAtBeginningOfPeriodCf", "ifrs-full:IncreaseDecreaseInCashAndCashEquivalents"],
+     "alt_parts": [["dart:CashAndCashEquivalentsAtBeginningOfPeriodCf",
+                    "ifrs-full:IncreaseDecreaseInCashAndCashEquivalentsBeforeEffectOfExchangeRateChanges",
+                    "ifrs-full:EffectOfExchangeRateChangesOnCashAndCashEquivalents"]]},
+    {"scopes": ["연결"], "total": "dart:CashAndCashEquivalentsAtBeginningOfPeriodCf",
+     "parts": [{"concept": "ifrs-full:CashAndCashEquivalents", "period": "prior"}]}])
+
+
+def test_alternative_parts_when_company_splits_fx_effect():
+    """DL이앤씨처럼 '환율효과 전 증감 + 환율효과'로 나눠 태깅하면 대체식으로 대사 (예전엔 '증감 숫자 없음')."""
+    rep = run(catalog(CASH), factset(
+        fact("Assets", 9 * M), fact("Assets", 9 * M, period=inst(E24)),
+        fact("dart:CashAndCashEquivalentsAtEndOfPeriodCf", 100 * M),
+        fact("dart:CashAndCashEquivalentsAtBeginningOfPeriodCf", 80 * M),
+        fact("IncreaseDecreaseInCashAndCashEquivalentsBeforeEffectOfExchangeRateChanges", 15 * M, period=year(2025)),
+        fact("EffectOfExchangeRateChangesOnCashAndCashEquivalents", 5 * M, period=year(2025)),
+        fact("CashAndCashEquivalents", 80 * M, period=inst(E24))))
+    (r,) = [r for r in rep.results if r.equation.startswith("CashAndCashEquivalentsAtEndOfPeriodCf")]
+    assert r.status == "일치" and "대체식" in r.note and "BeforeEffect" in r.equation
+
+
+def test_prior_period_outside_the_report_is_not_applicable():
+    """전전기 기초현금(공시에 없는 그 전 기말 현금이 필요) → 판단 불가가 아니라 해당 없음 (E11: 거의 모든 회사 2건씩)."""
+    rep = run(catalog(CASH), factset(
+        fact("Assets", 9 * M), fact("Assets", 9 * M, period=inst(E24)),
+        fact("dart:CashAndCashEquivalentsAtBeginningOfPeriodCf", 80 * M),
+        fact("dart:CashAndCashEquivalentsAtBeginningOfPeriodCf", 70 * M, period=inst(E24)),   # 전기 열의 기초 = 전전기말
+        fact("CashAndCashEquivalents", 80 * M, period=inst(E24))))
+    got = [(r.period_end, r.status) for r in rep.results if r.equation.startswith("CashAndCashEquivalentsAtBeginning")]
+    assert got == [(E25, "일치")]
+
+
+def test_six_month_fiscal_period_uses_previous_balance_sheet_date():
+    """리츠처럼 6개월 결산이면 '전기'는 1년 전이 아니라 직전 기말(6월 말) (E11: 이리츠코크렙 X04 오탐)."""
+    J24 = date(2024, 6, 30)
+    half = Period(kind="duration", start=date(2024, 7, 1), end=E24)
+    rep = run(catalog(CASH), factset(
+        fact("Assets", 9 * M, period=inst(E24)), fact("Assets", 9 * M, period=inst(J24)),
+        fact("dart:CashAndCashEquivalentsAtEndOfPeriodCf", 30 * M, period=inst(E24)),
+        fact("dart:CashAndCashEquivalentsAtBeginningOfPeriodCf", 20 * M, period=inst(E24)),
+        fact("IncreaseDecreaseInCashAndCashEquivalents", 10 * M, period=half),
+        fact("CashAndCashEquivalents", 20 * M, period=inst(J24)),
+        fact("CashAndCashEquivalents", 99 * M, period=inst(date(2023, 12, 31)))))       # 1년 전 — 쓰면 안 됨
+    assert {(r.equation.split(" ")[0], r.status) for r in rep.results if r.period_end == E24} == {
+        ("CashAndCashEquivalentsAtEndOfPeriodCf", "일치"), ("CashAndCashEquivalentsAtBeginningOfPeriodCf", "일치")}

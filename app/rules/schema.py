@@ -88,6 +88,9 @@ class Equation(BaseModel):
 
     total: Term
     parts: list[Term] = Field(min_length=1)
+    # 대체 구성요소 [0.3.1]: 같은 금액을 회사마다 다르게 나눠 태깅할 때 (예: 현금 증감 = 환율효과 전 증감 + 환율효과).
+    # parts 로 숫자를 다 못 찾으면 순서대로 시도하고, 처음으로 다 찾은 묶음을 쓴다.
+    alt_parts: list[list[Term]] = Field(default_factory=list)
     scopes: list[Scope] = Field(default_factory=lambda: ["연결", "별도"], min_length=1)
     note: str = ""
 
@@ -95,14 +98,18 @@ class Equation(BaseModel):
     def _not_self_compare(self) -> Equation:
         """합계와 같은 숫자(같은 계정·조건·기간)를 구성요소로 쓰면 항상 맞는 '죽은 검사'가 된다 (2-4).
         XBRL 은 같은 꼬리표·같은 조건이면 표가 달라도 숫자가 하나라서 이런 실수가 쉽다."""
-        for p in self.parts:
-            if (p.concept, p.dims_key, p.period) == (self.total.concept, self.total.dims_key, self.total.period):
-                raise ValueError(f"자기 자신과 비교하는 식: {self.total} = … {p} …")
+        for group in [self.parts, *self.alt_parts]:
+            for p in group:
+                if (p.concept, p.dims_key, p.period) == (self.total.concept, self.total.dims_key, self.total.period):
+                    raise ValueError(f"자기 자신과 비교하는 식: {self.total} = … {p} …")
         return self
 
-    def __str__(self) -> str:
-        right = " + ".join(str(p) for p in self.parts).replace("+ -", "- ")
+    def formula(self, parts: list[Term]) -> str:
+        right = " + ".join(str(p) for p in parts).replace("+ -", "- ")
         return f"{self.total} = {right}"
+
+    def __str__(self) -> str:
+        return self.formula(self.parts)
 
 
 class Rule(BaseModel):
@@ -157,5 +164,5 @@ class Rule(BaseModel):
     def all_concepts(self) -> set[str]:
         out = set(self.concepts)
         for eq in self.equations:
-            out |= {eq.total.concept, *(p.concept for p in eq.parts)}
+            out |= {eq.total.concept, *(p.concept for g in [eq.parts, *eq.alt_parts] for p in g)}
         return out
