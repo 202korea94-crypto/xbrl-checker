@@ -83,3 +83,88 @@ def test_zero_total_assets_does_not_crash_magnitude_rule():
                                          fact("Revenue", 5 * M, period=year(2025))))
     assert "X07" in rep.skipped_rules and "0 이하" in rep.skipped_rules["X07"]
     assert any(r.rule_id == "X01" for r in rep.results)
+
+
+# ---- E14: 사용자 적대적 검토 3차 ----
+import hashlib  # noqa: E402
+import json  # noqa: E402
+
+import pytest  # noqa: E402
+
+from app.api.store import ReportStore, StoredReport  # noqa: E402
+from app.models import FactSet, FilingRef  # noqa: E402
+from app.service.pipeline import Pipeline, PipelineError  # noqa: E402
+from app.sources import fact_store  # noqa: E402
+
+GS = {"corp_code": "00120030", "corp_name": "GS건설", "stock_code": "006360"}
+SS = {"corp_code": "00126380", "corp_name": "삼성전자", "stock_code": "005930"}
+
+
+def _stored(raw, facts, corp, year, rcept, sub=""):
+    """data/raw[/sub]/ 에 원본·기록, data/facts[/sub]/ 에 숫자 — build_facts 가 만드는 그대로의 위치."""
+    (raw / sub).mkdir(parents=True, exist_ok=True)
+    zip_path = raw / sub / f"{corp['corp_code']}_{year}_{rcept}.zip"
+    zip_path.write_bytes(rcept.encode())
+    zip_path.with_suffix(".json").write_text(json.dumps({"corp": corp, "fiscal_year": year, "zip_file": zip_path.name}),
+                                             encoding="utf-8")
+    fs = FactSet(filing=FilingRef(corp_code=corp["corp_code"], corp_name=corp["corp_name"], fiscal_year=year,
+                                  rcept_no=rcept, sha256=hashlib.sha256(zip_path.read_bytes()).hexdigest()),
+                 facts=[fact("Assets", 3 * M, period=inst(date(year, 12, 31))),
+                        fact("Liabilities", 1 * M, period=inst(date(year, 12, 31))),
+                        fact("Equity", 2 * M, period=inst(date(year, 12, 31)))])
+    fact_store.save(fs, {}, fact_store.mirrored_facts_path(zip_path, raw, facts), "test")
+
+
+def _never(*a):
+    raise AssertionError("이미 있는 공시인데 받기·읽기를 다시 부름")
+
+
+def test_stored_correction_in_versions_folder_is_found(tmp_path):
+    """[E14-1] 정정본이 data/raw/versions/ 에 있고 숫자도 data/facts/versions/ 에 있음 → 다시 읽지 않고 그대로 검사.
+    (예전엔 검사 쪽이 data/facts/ 바로 아래만 찾아 'XBRL 읽기 실패: [이미 있음]' 으로 실패)"""
+    raw, facts = tmp_path / "raw", tmp_path / "facts"
+    _stored(raw, facts, GS, 2025, "20260701000624", sub="versions")
+    rep, _ = Pipeline(catalog(X01), fetcher=_never, builder=_never, raw_dir=raw, facts_dir=facts) \
+        .validate("006360", 2025, with_prior=False, rcept_no="20260701000624")
+    assert rep.filing.rcept_no == "20260701000624"
+
+
+def test_receipt_number_of_another_company_or_year_is_refused(tmp_path):
+    """[E14-2] GS건설 2024 를 요청하면서 삼성전자 2025 접수번호를 넣음 → 삼성전자 결과로 '완료'가 아니라 실패."""
+    raw, facts = tmp_path / "raw", tmp_path / "facts"
+    _stored(raw, facts, SS, 2025, "20260310002820")
+    pipe = Pipeline(catalog(X01), fetcher=_never, builder=_never, raw_dir=raw, facts_dir=facts)
+    with pytest.raises(PipelineError, match="회사"):
+        pipe.validate("006360", 2024, with_prior=False, rcept_no="20260310002820")
+    with pytest.raises(PipelineError, match="사업연도"):
+        pipe.validate("005930", 2024, with_prior=False, rcept_no="20260310002820")
+    rep, _ = pipe.validate("005930", 2025, with_prior=False, rcept_no="20260310002820")   # 맞으면 정상
+    assert rep.filing.corp_name == "삼성전자"
+
+
+def test_check_without_prior_year_does_not_count_for_the_watch(tmp_path):
+    """[E14-3] 전년도 비교 없이 한 번 검사한 공시를 감시가 '검사 완료'로 빼면 X05·X09 경보를 놓친다."""
+    from app.api.main import to_result
+    store = ReportStore(tmp_path)
+    rep = run(catalog(X01), FactSet(filing=FilingRef(corp_code="1", corp_name="a", fiscal_year=2025,
+                                                      rcept_no="20260310002820", sha256="0" * 64), facts=[]))
+    store.save(StoredReport(report_id="0123456789ab", status="완료", corp="005930", year=2025, with_prior=False,
+                            created_at="", finished_at=None, result=to_result(rep)))
+    assert store.checked_rcept_nos(with_prior=True) == set()
+    assert store.checked_rcept_nos(with_prior=False) == {"20260310002820"}
+
+
+def test_fx_effect_in_another_currency_is_not_treated_as_missing():
+    """[E14-4] 환율효과 5 의 단위만 USD 로 바꾸면 '행 없음'으로 보고 80 + 20 = 100 대체식으로 '일치' → 판단 불가여야."""
+    fs = _cash()
+    fs.facts.append(fact("EffectOfExchangeRateChangesOnCashAndCashEquivalents", 5 * M, period=year(2025), unit="USD"))
+    (status, _), = _flow(run(real_x04(), fs))
+    assert status == "판단 불가"
+
+
+def test_swap_needs_same_unit():
+    """[E14-5] 현금 3,000원→9,000원, 주식 수 9,000주→3,000주 — 원화와 주식 수는 서로 뒤바뀔 수 없다."""
+    cur = filing(2025, fact("Cash", 9000, period=inst(E24)), fact("Shares", 3000, period=inst(E24), unit="shares"))
+    old = filing(2024, fact("Cash", 3000, period=inst(E24)), fact("Shares", 9000, period=inst(E24), unit="shares"))
+    pats = {r.equation.split(" ")[0]: r.pattern for r in run(catalog(X09), cur, prior=old).findings}
+    assert "행 뒤바뀜" not in pats.values()

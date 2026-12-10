@@ -23,12 +23,7 @@ FACTS_DIR = ROOT / "data" / "facts"
 def facts_dir_for(zip_path: Path) -> Path:
     """data/raw/versions/x.zip → data/facts/versions/ 처럼 하위 폴더를 그대로 따라간다 [3-1b]
     (정정 버전들을 일반 공시와 섞지 않기 위해 — check·inject 는 data/facts/ 바로 아래만 본다)."""
-    raw = get_settings().raw_dir.resolve()
-    try:
-        sub = zip_path.resolve().parent.relative_to(raw)
-    except ValueError:
-        sub = Path()
-    return FACTS_DIR / sub
+    return fact_store.mirrored_facts_path(zip_path, get_settings().raw_dir, FACTS_DIR).parent
 
 
 def build(zip_path: Path, force: bool = False) -> str:

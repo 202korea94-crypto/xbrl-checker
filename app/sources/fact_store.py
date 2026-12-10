@@ -46,6 +46,16 @@ def facts_path(zip_path: Path, facts_dir: Path) -> Path:
     return facts_dir / f"{zip_path.stem}.facts.json"
 
 
+def mirrored_facts_path(zip_path: Path, raw_dir: Path, facts_dir: Path) -> Path:
+    """원본 zip 의 숫자 파일 위치 — 원본의 하위 폴더를 그대로 따라간다 (data/raw/versions/x.zip → data/facts/versions/).
+    읽기(build_facts)와 검사(pipeline)가 반드시 이 함수 하나로 위치를 정한다 [E14: 둘이 달라 정정본 검사 실패]."""
+    try:
+        sub = zip_path.resolve().parent.relative_to(raw_dir.resolve())
+    except ValueError:
+        sub = Path()
+    return facts_path(zip_path, facts_dir / sub)
+
+
 def sha256_of(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 

@@ -38,7 +38,7 @@ from app.models import Fact, FactSet
 from app.rules.loader import Catalog
 from app.rules.schema import Equation, Rule, Term
 
-ENGINE_VERSION = "0.4.0"
+ENGINE_VERSION = "0.4.1"
 
 
 def _year_earlier(d: date) -> date:
@@ -103,7 +103,7 @@ OUT_OF_RANGE = "범위 밖"
 # 숫자를 못 정한 이유의 종류 [0.4.0] — 대체식은 '없음'일 때만 시도한다.
 # 값이 충돌하거나 기간이 다른데 그 숫자를 빼는 식으로 넘어가면 '거짓 일치'가 된다
 # (사용자 검토: 환율효과 5·6 이 함께 있으니 환율효과를 뺀 대체식으로 넘어가 일치)
-ABSENT, CONFLICT, OTHER_PERIOD = "없음", "값 충돌", "기간 다름"
+ABSENT, CONFLICT, OTHER_PERIOD, OTHER_UNIT = "없음", "값 충돌", "기간 다름", "단위 다름"
 
 
 def target_period(like: Fact, term: Term, cal: Calendar) -> tuple[date | None, date | None]:
@@ -132,11 +132,16 @@ def find_term(facts: list[Fact], term: Term, scope: str, end: date, like: Fact,
     start, target_end = target_period(like, term, cal)
     if target_end is None or (term.period == "prior" and cal.earliest() and target_end < cal.earliest()):
         return None, f"{OUT_OF_RANGE}: {term} ({scope}) 의 기간이 공시에 없음", OUT_OF_RANGE
-    cands = [f for f in facts
-             if f.concept == term.concept and f.scope == scope and f.other_dims == term.dims_key
-             and f.period.end == target_end and f.unit == like.unit]
-    if not cands:
+    any_unit = [f for f in facts
+                if f.concept == term.concept and f.scope == scope and f.other_dims == term.dims_key
+                and f.period.end == target_end]
+    cands = [f for f in any_unit if f.unit == like.unit]
+    if not any_unit:
         return None, f"{term} ({scope} {target_end}) 숫자 없음", ABSENT
+    if not cands:
+        # 그 행은 있는데 단위(통화)가 다름 — '행 없음'으로 보고 대체식으로 넘어가면 거짓 일치 (E14: 환율효과를 USD 로)
+        units = ", ".join(sorted({f.unit for f in any_unit}))
+        return None, f"{term} ({scope} {target_end}) 단위가 다름: {units} (합계는 {like.unit})", OTHER_UNIT
     # 기간 숫자는 시작일까지 맞아야 같은 기간이다 — 다른 기간으로 대신 맞추지 않는다 [0.3.0]
     same = [f for f in cands if f.period.kind == "instant" or f.period.start == start]
     if not same:
@@ -258,9 +263,10 @@ def continuity_pattern(mine: Fact, other: Fact, mine_by: dict[str, list[Fact]],
     if a == -b:
         return "부호 반대", "같은 금액을 두 해 공시에서 반대 부호로 태깅 — 둘 중 한 해는 부호 오류"
     # 행 뒤바뀜: 이번 공시의 이 값이 전기 공시에서는 다른 계정의 값이고, 전기 공시의 이 값이 이번 공시의 다른 계정에 있음
-    elsewhere_then = prior_by_value.get((mine.scope, mine.period, a), set()) - {mine.concept}
+    elsewhere_then = prior_by_value.get((mine.scope, mine.period, mine.unit, a), set()) - {mine.concept}
     elsewhere_now = {f.concept for fs in mine_by.values() for f in fs
-                     if f.scope == mine.scope and f.period == mine.period and f.value == b} - {mine.concept}
+                     if f.scope == mine.scope and f.period == mine.period and f.unit == mine.unit
+                     and f.value == b} - {mine.concept}   # 단위가 같아야 (원화 ↔ 주식 수는 뒤바뀜 아님, E14)
     # 같은 상대 계정이 양방향에서 확인될 때만 '뒤바뀜' [0.4.0] — 예전엔 한 값은 B, 다른 값은 C 에 있어도 뒤바뀜이라 했다
     # (사용자 검토: 16개사 '행 뒤바뀜' 18건 중 10건은 같은 상대 계정이 없었음)
     swapped = elsewhere_then & elsewhere_now
@@ -297,7 +303,7 @@ def check_continuity(rule: Rule, current: FactSet, prior: FactSet) -> list[Check
     prior_by_value: dict[tuple, set[str]] = {}
     for f in prior.facts:
         if f.is_statement_body and f.scope in rule.scopes and f.value != 0:
-            prior_by_value.setdefault((f.scope, f.period, f.value), set()).add(f.concept)
+            prior_by_value.setdefault((f.scope, f.period, f.unit, f.value), set()).add(f.concept)
     concepts = sorted(mine_by) if rule.all_body else rule.concepts
     for concept in concepts:
         mine = mine_by.get(concept, [])

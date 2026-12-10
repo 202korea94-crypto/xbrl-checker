@@ -82,7 +82,7 @@ def default_fetcher(query: str, year: int, rcept_no: str | None = None) -> Path:
 
 def default_builder(zip_path: Path) -> Path:
     """Arelle 로 읽기 — 별도 프로세스에서 scripts.build_facts 실행 (위 설명). 실패하면 출력 끝부분을 이유로."""
-    out = fact_store.facts_path(zip_path, FACTS_DIR)
+    out = fact_store.mirrored_facts_path(zip_path, get_settings().raw_dir, FACTS_DIR)
     # 출력을 파이프로 받으면 Windows 의 파이썬은 기본 글자 표(cp949)로 쓰려다 '—' 같은 글자에서 멈춘다 (5-1 실사용에서 발생).
     # 자식 프로세스가 UTF-8 로 쓰도록 지정하고, 우리도 UTF-8 로 읽는다.
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
@@ -92,6 +92,20 @@ def default_builder(zip_path: Path) -> Path:
         tail = (proc.stdout + proc.stderr).strip().splitlines()[-3:]
         raise PipelineError("XBRL 읽기 실패: " + " / ".join(tail))
     return out
+
+
+def check_identity(query: str, year: int, zip_path: Path, factset: FactSet) -> None:
+    """읽은 공시가 요청한 회사·사업연도인가 (E14: GS건설 2024 + 삼성전자 접수번호 → 삼성전자 결과로 '완료').
+    회사는 고유번호·회사명·종목코드 중 하나와 같아야 한다 (종목코드는 원본 옆 기록 json 에서)."""
+    names = {factset.filing.corp_code, factset.filing.corp_name}
+    meta_path = zip_path.with_suffix(".json")
+    if meta_path.exists():
+        corp = json.loads(meta_path.read_text(encoding="utf-8")).get("corp", {})
+        names |= {corp.get("corp_code"), corp.get("corp_name"), (corp.get("stock_code") or "").strip()}
+    if query.strip() not in names - {None, ""}:
+        raise PipelineError(f"요청한 회사({query})와 읽은 공시의 회사({factset.filing.corp_name})가 다릅니다 — 검사하지 않음")
+    if factset.filing.fiscal_year != year:
+        raise PipelineError(f"요청한 사업연도({year})와 읽은 공시의 사업연도({factset.filing.fiscal_year})가 다릅니다 — 검사하지 않음")
 
 
 class Pipeline:
@@ -119,7 +133,7 @@ class Pipeline:
             else:
                 notes.append(f"이미 받은 공시 사용: {zip_path.name} (최신 정정 확인은 refresh=true)")
         step("읽기")
-        facts_path = fact_store.facts_path(zip_path, self.facts_dir)
+        facts_path = fact_store.mirrored_facts_path(zip_path, self.raw_dir, self.facts_dir)
         try:
             stored = fact_store.load(facts_path, zip_path) if facts_path.exists() else None
         except fact_store.StaleFactsError as e:
@@ -135,8 +149,10 @@ class Pipeline:
     def validate(self, query: str, year: int, with_prior: bool = True, refresh: bool = False,
                  step: Step = lambda s: None, rcept_no: str | None = None) -> tuple[Report, list[str]]:
         cur = self.prepare(query, year, refresh, step, rcept_no)
-        if rcept_no and cur.factset.filing.rcept_no != rcept_no:      # 마지막 안전장치 — 다른 공시를 검사했다면 실패로
+        # 마지막 안전장치 — 요청과 다른 공시를 읽었다면 검사하지 않고 실패로 (접수번호·회사·사업연도 모두)
+        if rcept_no and cur.factset.filing.rcept_no != rcept_no:
             raise PipelineError(f"요청한 접수번호 {rcept_no} 가 아닌 {cur.factset.filing.rcept_no} 를 읽었습니다")
+        check_identity(query, year, cur.zip_path, cur.factset)
         notes = list(cur.notes)
         prior = None
         if with_prior:

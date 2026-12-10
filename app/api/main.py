@@ -241,7 +241,8 @@ def new_annual_reports(store: StoreDep, jobs: JobsDep,
             (end - timedelta(days=days - 1)).strftime("%Y%m%d"), end.strftime("%Y%m%d"))
     except DartError as e:
         raise HTTPException(status_code=502, detail=str(e)) from None
-    done = (store.checked_rcept_nos() | {j.rcept_no for j in jobs.jobs.values() if j.rcept_no and j.status in ("대기", "진행")}
+    done = (store.checked_rcept_nos(with_prior=True)          # 감시는 전년도 비교까지 하는 검사를 요구
+            | {j.rcept_no for j in jobs.jobs.values() if j.rcept_no and j.with_prior and j.status in ("대기", "진행")}
             if unchecked else set())
     out = []
     for d in rows:
