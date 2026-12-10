@@ -55,7 +55,8 @@ def main(argv=None) -> int:
                 counts = summary[rule.id]
                 print(f"  {rule.id:4} {counts.get('일치', 0):>4} {counts.get('불일치', 0):>6} {counts.get('판단 불가', 0):>9}")
             else:
-                note = "불일치 없음 (불일치만 기록하는 규칙)" if rule.kind == "magnitude" else "해당 계정 없음"
+                note = ("불일치 없음 (불일치만 기록하는 규칙)" if rule.kind in ("magnitude", "decimals", "nonnegative")
+                        else "해당 계정 없음")
                 print(f"  {rule.id:4}    -      -         -   {note}")
 
         shown = [r for r in report.results if "--all" in args or r.status != "일치"]
@@ -64,9 +65,11 @@ def main(argv=None) -> int:
         for r in shown:
             mark = {"일치": "✅", "불일치": "❌", "판단 불가": "❓"}[r.status]
             print(f"  {mark} {r.rule_id}{' [' + r.pattern + ']' if r.pattern else ''} {r.scope} {r.period_end} {r.equation}")
-            if r.status != "판단 불가":
+            if r.status != "판단 불가" and r.difference is not None:
                 print(f"       실제 {money(r.actual)} / 계산 {money(r.expected)} / 차이 {money(r.difference)} "
                       f"(허용 {r.tolerance:,}원)")
+            elif r.status != "판단 불가":                       # 한 칸만 보는 규칙(X06·X07·X10·X11): 값만
+                print(f"       값 {money(r.actual)}")
             if r.reason:
                 print(f"       {r.reason}")
 

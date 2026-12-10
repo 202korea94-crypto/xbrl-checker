@@ -88,3 +88,24 @@ def test_continuity_allows_rounding_accumulation_when_decimals_differ():
                  fact("Equity", 500 * M + 5_000_000, period=inst(E24), decimals="0"))
     got = {r.equation.split(" ")[0]: r.status for r in run(catalog(X09), cur, prior=old).results}
     assert got == {"Assets": "일치", "Equity": "불일치"}
+
+
+X11 = dict(id="X11", name="음수 금지", kind="nonnegative", severity="경고", description="d",
+           concepts=["ifrs-full:DepreciationPropertyPlantAndEquipment", "ifrs-full:PurchaseOfTreasuryShares"],
+           exclude_member_words=["accumulated"])
+
+
+def test_nonnegative_catches_sign_in_number_but_skips_contra_members():
+    """코스모화학형: 증감표 감가상각비를 음수로 넣음 → 탐지. 감가상각누계액 조건이 붙은 칸은 음수가 정상 → 제외."""
+    fs = factset(fact("DepreciationPropertyPlantAndEquipment", -678 * M, dims=SUB),
+                 fact("DepreciationPropertyPlantAndEquipment", -5 * M, scope="별도",
+                      dims=(("ifrs-full:X", "ifrs-full:AccumulatedDepreciationAndAmortisationMember"),)),
+                 fact("PurchaseOfTreasuryShares", 1_811 * M))
+    rep = run(catalog(X11), fs)
+    assert [(r.scope, r.actual) for r in rep.findings] == [("연결", -678 * M)]
+
+
+def test_real_catalog_reads_dqc_list_from_file():
+    from app.rules.loader import load_catalog
+    x11 = load_catalog().get("X11")
+    assert len(x11.concepts) > 1400 and "ifrs-full:PurchaseOfTreasuryShares" in x11.concepts

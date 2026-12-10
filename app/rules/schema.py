@@ -10,6 +10,8 @@ app/rules/schema.py — 규칙 목록(catalog.yaml)의 모양 [③ 검사 층, 2
   magnitude   : 원화 금액이 자산총계의 factor 배를 넘으면 이상 (단위 실수 탐지). X07 [3-1c]
   range       : 이 계정들은 min_value~max_value 안에 있어야 한다 (예: 지분율 0~1). X08 [3-1c]
   decimals    : 금액이 스스로 밝힌 반올림 자리(decimals)보다 잘게 적혀 있으면 모순 (예: -6 인데 692,595원). X10 [3-1e]
+  nonnegative : 음수로 입력하면 안 되는 계정 목록(XBRL US DQC 0080, IFRS)의 모든 칸 — 차감 계정 조건은 제외. X11 [3-2b]
+                목록이 1,400개가 넘어 YAML 대신 파일로 둔다 (concepts_file — 로더가 읽어 concepts 로 채움)
 
 항(Term) 하나 = 숫자 하나를 찾는 조건
   concept : 계정 (접두어:이름)
@@ -108,7 +110,7 @@ class Rule(BaseModel):
 
     id: str
     name: str
-    kind: Literal["equation", "sign", "continuity", "magnitude", "range", "decimals"]
+    kind: Literal["equation", "sign", "continuity", "magnitude", "range", "decimals", "nonnegative"]
     severity: Literal["오류", "경고", "참고"]
     description: str
     equations: list[Equation] = Field(default_factory=list)     # equation 용
@@ -116,6 +118,8 @@ class Rule(BaseModel):
     all_body: bool = False                                      # continuity: 본문 전 계정 (X09)
     factor: Decimal | None = None                               # magnitude: 자산총계의 몇 배부터 이상
     min_value: Decimal | None = None                            # range
+    concepts_file: str | None = None                            # nonnegative: 계정 목록 파일 (로더가 concepts 로 바꿈)
+    exclude_member_words: list[str] = Field(default_factory=list)   # nonnegative: 이 글자가 들어간 조건(축·구성원)은 제외
     max_value: Decimal | None = None                            # range
     scopes: list[Scope] = Field(default_factory=lambda: ["연결", "별도"], min_length=1)
 
@@ -136,6 +140,8 @@ class Rule(BaseModel):
         """종류에 맞는 칸이 채워졌는지 — 'equation 인데 식이 없음' 같은 목록 실수를 로딩 때 잡는다."""
         if self.kind == "equation" and (not self.equations or self.concepts):
             raise ValueError(f"{self.id}: equation 규칙은 equations 만 채워야 합니다")
+        if self.kind == "nonnegative" and (not self.concepts or self.equations):
+            raise ValueError(f"{self.id}: nonnegative 규칙은 concepts(또는 concepts_file)가 필요합니다")
         if self.kind in ("sign", "range") and (not self.concepts or self.equations):
             raise ValueError(f"{self.id}: {self.kind} 규칙은 concepts 만 채워야 합니다")
         if self.kind == "continuity" and (self.equations or bool(self.concepts) == self.all_body):

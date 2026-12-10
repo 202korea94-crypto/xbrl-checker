@@ -41,11 +41,27 @@ class Catalog(BaseModel):
         return next(r for r in self.rules if r.id == rule_id)
 
 
+def _read_concepts_file(base: Path, name: str) -> list[str]:
+    """계정 목록 CSV (DQC 형식: '번호,접두어:이름' 한 줄에 하나) → 계정 이름 목록."""
+    path = base / name
+    if not path.exists():
+        raise ValueError(f"계정 목록 파일이 없습니다: {name}")
+    out = []
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        cell = line.split(",")[-1].strip()
+        if cell and ":" in cell:
+            out.append(cell)
+    return out
+
+
 def load_catalog(path: Path = CATALOG) -> Catalog:
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as e:
         raise ValueError(f"{path.name} YAML 문법 오류: {e}") from None
+    for rule in data.get("rules", []):
+        if rule.get("concepts_file"):
+            rule["concepts"] = _read_concepts_file(path.parent, rule["concepts_file"])
     return Catalog.model_validate(data)
 
 

@@ -13,6 +13,7 @@ sign 규칙(X06, 2-6): 음수가 될 수 없는 계정의 본문 숫자가 음�
 magnitude 규칙(X07, 3-1c): 원화 금액이 자산총계의 factor 배를 넘는지 (check_magnitude) — 주석 포함 모든 원화 칸
 range 규칙(X08, 3-1c): 지분율처럼 범위가 정해진 계정이 범위 밖인지 (check_range) — 주석 포함
 decimals 규칙(X10, 3-1e): 금액이 밝힌 반올림 자리와 값이 모순되는지 (check_decimals) — 주석 포함
+nonnegative 규칙(X11, 3-2b): 음수 금지 계정(DQC 0080)이 음수인지 (check_nonnegative) — 주석 포함, 차감 계정 조건 제외
 
 숫자 찾기 원칙
   - scope 가 같아야 한다 (연결 식엔 연결 숫자만 — 0-4 오탐의 교훈)
@@ -255,6 +256,27 @@ def check_decimals(rule: Rule, facts: list[Fact]) -> list[CheckResult]:
     return results
 
 
+def check_nonnegative(rule: Rule, facts: list[Fact]) -> list[CheckResult]:
+    """X11: XBRL 은 비용·유출·감소도 양수로 넣고, 괄호는 표시 설정(음수 라벨)으로 붙인다 (E6 에서 사람이 확인한 원칙).
+    그래서 목록의 계정이 음수면 부호를 숫자에 넣은 것. 단, 감가상각누계액·평가충당금처럼 원래 빼는 조건이 붙은 칸은
+    음수가 정상일 수 있어 제외한다 (DQC 0080 의 제외 규칙을 한국 공시 구성원 이름에 맞게 넓힘). 불일치만 남긴다."""
+    wanted, words = set(rule.concepts), [w.lower() for w in rule.exclude_member_words]
+    results = []
+    for f in facts:
+        if f.concept not in wanted or f.value >= 0 or f.scope not in rule.scopes:
+            continue
+        dim_text = " ".join(a + " " + m for a, m in f.other_dims).lower()
+        if any(w in dim_text for w in words):
+            continue
+        results.append(CheckResult(
+            rule_id=rule.id, rule_name=rule.name, severity=rule.severity,
+            equation=f"{f.name} ≥ 0 [{f.context_id}]", scope=f.scope, period_end=f.period.end,
+            status="불일치", actual=f.value, evidence=[_evidence("합계", Term(concept=f.concept), f)],
+            reason=f"{f.label or f.concept} 이 음수({f.value:,}) — XBRL 은 비용·유출·감소도 양수로 넣고 괄호는 표시 설정으로 붙임. "
+                   f"숫자에 부호를 넣었는지 확인"))
+    return results
+
+
 def run(catalog: Catalog, factset: FactSet, prior: FactSet | None = None) -> Report:
     """규칙 목록 전체를 공시 하나에 적용 (prior = 전년도 공시, X05 용).
     실행하지 못한 규칙은 '실행 안 함'으로 이유와 함께 기록 (조용히 빠지지 않게)."""
@@ -285,6 +307,8 @@ def run(catalog: Catalog, factset: FactSet, prior: FactSet | None = None) -> Rep
             results.extend(check_range(rule, factset.facts))
         elif rule.kind == "decimals":
             results.extend(check_decimals(rule, factset.facts))
+        elif rule.kind == "nonnegative":
+            results.extend(check_nonnegative(rule, factset.facts))
         else:
             skipped[rule.id] = "미구현"
     return Report(filing=factset.filing, prior_filing=prior.filing if prior else None,

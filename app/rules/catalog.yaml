@@ -1,7 +1,7 @@
 # 검증 규칙 목록 — 코드가 아니라 데이터로 관리한다 (추가·수정은 이 파일만, 형식은 app/rules/schema.py)
 #
 # 버전: 규칙을 바꾸면 올린다. 검증 결과마다 이 버전이 기록된다 (어떤 규칙으로 검사했는지 재수행 기록).
-version: "2026.12-3"
+version: "2026.12-4"
 
 rules:
   - id: X01
@@ -160,3 +160,21 @@ rules:
       (예: decimals -6, 값 692,595원) 둘 중 하나가 틀렸다. 통화 단위(KRW·USD 등)의 모든 칸에 적용, 주석 포함.
       근거(E3·E6): GS건설 자기주식·자본금 12칸이 정정에서 decimals -6 → 0 으로 고쳐짐. 삼성전자 2024·2025 오탐 0.
       'KRW 인데 decimals 가 양수(소수점)'는 정정 후에 오히려 늘어나(GS건설 83 → 382칸) 규칙에서 뺐다.
+
+  # ---- 3-2b: 업계 표준 검사 DQC 0080 방식 ----
+  - id: X11
+    name: 음수 금지 계정 (DQC 0080)
+    kind: nonnegative
+    severity: 경고
+    concepts_file: resources/dqc_0080_ifrs_2021_concepts.csv
+    description: >
+      XBRL US 데이터품질위원회(DQC) 규칙 0080 의 'IFRS 에서 음수가 될 수 없는 계정' 목록(IFRS 2021 택소노미판, DART 가 쓰는 판)을 쓴다.
+      XBRL 은 비용·유출·감소도 양수로 넣고 괄호는 표시 설정으로 붙이므로, 이 계정이 음수면 숫자에 부호를 넣은 것 (E6 에서 사람이 확인).
+      X06(본문 11개 계정)을 주석까지 1,400여 개 계정으로 넓힌 것. 감가상각누계액·평가충당금·현재가치할인차금처럼
+      원래 빼는 조건이 붙은 칸은 제외 (DQC 의 제외 규칙은 축 이름이 미국·ESEF 기준이라, 한국 공시의 구성원 이름 글자로 넓힘).
+      근거(E9): 코스모화학 증감표 부호 정정 42칸 중 37칸을 원본에서 탐지, 삼성전자 2024 자기주식 취득(E6 확인) 탐지.
+      목록 출처와 저작권: resources/DQC_LICENSE.md
+    exclude_member_words: [adjust, consolidat, eliminat, netting, reconcili, reclass, change, increasedecrease,
+                           accumulated, allowance, discount, governmentgrant, planasset, reportedamount, treasury,
+                           impairment, valuation, segmentsaxis, componentsofequityaxis, classesoffinancialinstrumentsaxis,
+                           categoriesoffinancialassetsaxis]
