@@ -73,3 +73,92 @@ def test_digest_for_failed_report():
                      created_at="", finished_at=None, error="공시 없음")
     d = make_digest(r, ui_url="http://ui")
     assert not d.has_findings and "실패" in d.subject and "공시 없음" in d.text
+
+
+# ---- 6-1b: 감시 보완 (사용자 검토 E13) ----
+import hashlib as _hashlib  # noqa: E402
+import json as _json  # noqa: E402
+
+from app.models import FactSet, FilingRef  # noqa: E402
+from app.sources import fact_store  # noqa: E402
+from tests.test_checks import E24, fact, inst  # noqa: E402
+from tests.test_pipeline import CORP  # noqa: E402
+
+ORIGINAL, CORRECTED = "20260316001192", "20260701000624"     # GS건설형: 3월 원본, 7월 정정본
+
+
+def _filing(raw, facts_dir, rcept_no, equity):
+    stem = f"{CORP['corp_code']}_2025_{rcept_no}"
+    zip_path = raw / f"{stem}.zip"
+    zip_path.write_bytes(f"zip-{rcept_no}".encode())
+    (raw / f"{stem}.json").write_text(_json.dumps({"corp": CORP, "fiscal_year": 2025, "zip_file": zip_path.name}),
+                                      encoding="utf-8")
+    end = E24.replace(year=2025)
+    fs = FactSet(filing=FilingRef(corp_code=CORP["corp_code"], corp_name=CORP["corp_name"], fiscal_year=2025,
+                                  rcept_no=rcept_no, sha256=_hashlib.sha256(zip_path.read_bytes()).hexdigest()),
+                 facts=[fact("Assets", 300 * M, period=inst(end)), fact("Liabilities", 100 * M, period=inst(end)),
+                        fact("Equity", equity, period=inst(end))])
+    fact_store.save(fs, {}, fact_store.facts_path(zip_path, facts_dir), "test")
+    return zip_path
+
+
+def test_requested_correction_is_checked_not_the_stored_original(dirs):
+    """[E13] 원본이 이미 저장돼 있어도, 감시가 찾은 정정본 접수번호를 주면 그 정정본을 받아 검사한다."""
+    raw, facts = dirs
+    _filing(raw, facts, ORIGINAL, 150 * M)                           # 원본: 300 ≠ 100 + 150 (틀림)
+    calls = []
+
+    def fetcher(q, y, rcept_no=None):
+        calls.append(rcept_no)
+        return _filing(raw, facts, rcept_no, 200 * M)               # 정정본: 300 = 100 + 200
+
+    pipe = Pipeline(catalog(X01), fetcher=fetcher, raw_dir=raw, facts_dir=facts)
+    report, _ = pipe.validate("999999", 2025, with_prior=False, rcept_no=CORRECTED)
+    assert calls == [CORRECTED] and report.filing.rcept_no == CORRECTED
+    assert [r.status for r in report.results] == ["일치"]
+    report, _ = pipe.validate("999999", 2025, with_prior=False)       # 접수번호 없이 부르면 예전처럼 저장된 것 중 최신
+    assert report.filing.rcept_no in (ORIGINAL, CORRECTED)
+
+
+def test_watch_list_skips_already_checked_filings(tmp_path, monkeypatch):
+    """[E13] 감시는 며칠을 넉넉히 보고, 이미 검사한 접수번호는 서버가 뺀다 → 9시 이후 공시 누락·중복 검사 둘 다 없음."""
+    import app.api.main as main
+
+    class FakeSettings:
+        dart_api_key = "x"
+
+        def has_dart_key(self):
+            return True
+
+    rows = [{"rcept_no": r, "rcept_dt": "20260320", "corp_code": "1", "corp_name": "a", "stock_code": "000001",
+             "report_nm": "사업보고서 (2025.12)"} for r in (ORIGINAL, CORRECTED)]
+    seen = {}
+
+    class FakeDart:
+        def __init__(self, key):
+            pass
+
+        def list_annual_reports_between(self, bgn, end):
+            seen["range"] = (bgn, end)
+            return rows
+
+    monkeypatch.setattr(main, "get_settings", lambda: FakeSettings())
+    monkeypatch.setattr(main, "DartClient", FakeDart)
+    store = ReportStore(tmp_path / "reports")
+    from app.engine.checks import run
+    from app.models import FactSet as _FS, FilingRef as _FR
+    rep = run(catalog(X01), _FS(filing=_FR(corp_code="1", corp_name="a", fiscal_year=2025, rcept_no=ORIGINAL,
+                                          sha256="0" * 64), facts=[]))
+    store.save(StoredReport(report_id="0123456789ab", status="완료", corp="x", year=2025, with_prior=True,
+                            created_at="", finished_at=None, result=main.to_result(rep)))
+    app.dependency_overrides[get_store] = lambda: store
+    app.dependency_overrides[get_jobs] = lambda: JobQueue(None)
+    try:
+        client = TestClient(app)
+        got = [r["rcept_no"] for r in client.get("/dart/annual-reports").json()]
+        assert got == [CORRECTED]                                    # 원본은 이미 검사 → 빠짐
+        b, e = seen["range"]
+        assert int(e) - int(b) >= 2                                  # 기본 3일치를 본다
+        assert len(client.get("/dart/annual-reports", params={"unchecked": False}).json()) == 2
+    finally:
+        app.dependency_overrides.clear()

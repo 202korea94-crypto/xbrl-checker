@@ -35,6 +35,7 @@ class Job(BaseModel):
     year: int
     with_prior: bool
     refresh: bool
+    rcept_no: str | None = None        # 정해진 공시만 검사 (n8n 감시가 찾은 정정본 등, 6-1b)
     status: Status = "대기"
     step: str = ""
     created_at: str
@@ -58,14 +59,16 @@ class JobQueue:
             self._worker = threading.Thread(target=self._loop, name="validate-worker", daemon=True)
             self._worker.start()
 
-    def submit(self, query: str, year: int, with_prior: bool = True, refresh: bool = False) -> tuple[Job, bool]:
+    def submit(self, query: str, year: int, with_prior: bool = True, refresh: bool = False,
+               rcept_no: str | None = None) -> tuple[Job, bool]:
         """(작업, 새로 줄 세웠는가). 같은 요청이 이미 대기·진행 중이면 그 작업을 돌려준다."""
         with self._lock:
             for job in self.jobs.values():
-                if (job.query, job.year, job.with_prior) == (query, year, with_prior) and job.status in ("대기", "진행"):
+                if (job.query, job.year, job.with_prior, job.rcept_no) == (query, year, with_prior, rcept_no) \
+                        and job.status in ("대기", "진행"):
                     return job, False
             job = Job(job_id=uuid.uuid4().hex[:12], query=query, year=year, with_prior=with_prior, refresh=refresh,
-                      created_at=datetime.now().isoformat(timespec="seconds"))
+                      rcept_no=rcept_no, created_at=datetime.now().isoformat(timespec="seconds"))
             self.jobs[job.job_id] = job
         self._q.put(job.job_id)
         return job, True
@@ -94,7 +97,7 @@ class JobQueue:
             job.status = "진행"
             try:
                 report, notes = self.pipeline.validate(job.query, job.year, job.with_prior, job.refresh,
-                                                       step=lambda s: setattr(job, "step", s))
+                                                       step=lambda s: setattr(job, "step", s), rcept_no=job.rcept_no)
                 job.report, job.notes, job.status = report, notes, "완료"
             except PipelineError as e:
                 job.error, job.status = str(e), "실패"

@@ -28,14 +28,22 @@ from app.settings import get_settings
 from app.sources.dart_client import DartClient, DartError, default_fiscal_year
 
 
-def fetch(query: str, year: int, force: bool = False, client: DartClient | None = None, raw_dir=None) -> dict:
-    """받아서 저장하고 기록(manifest)을 돌려준다. 테스트에서 client·raw_dir 을 바꿔 끼울 수 있게 인자로 받음."""
+def fetch(query: str, year: int, force: bool = False, client: DartClient | None = None, raw_dir=None,
+          rcept_no: str | None = None) -> dict:
+    """받아서 저장하고 기록(manifest)을 돌려준다. 테스트에서 client·raw_dir 을 바꿔 끼울 수 있게 인자로 받음.
+    rcept_no 를 주면 '최신'이 아니라 바로 그 공시(원본 또는 특정 정정본)를 받는다 [6-1b]."""
     settings = get_settings()
     raw_dir = raw_dir or settings.raw_dir
     client = client or DartClient(settings.dart_api_key)
 
     corp = client.find_corp(query)
-    filing = client.find_annual_report(corp, year)
+    if rcept_no:
+        hits = [f for f in client.list_annual_versions(corp, year) if f.rcept_no == rcept_no]
+        if not hits:
+            raise ValueError(f"접수번호 {rcept_no} 는 {corp.corp_name} {year} 사업보고서(원본·정정본) 목록에 없습니다")
+        filing = hits[0]
+    else:
+        filing = client.find_annual_report(corp, year)
     stem = f"{corp.corp_code}_{year}_{filing.rcept_no}"
     zip_path, meta_path = raw_dir / f"{stem}.zip", raw_dir / f"{stem}.json"
 

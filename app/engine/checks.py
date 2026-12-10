@@ -38,7 +38,7 @@ from app.models import Fact, FactSet
 from app.rules.loader import Catalog
 from app.rules.schema import Equation, Rule, Term
 
-ENGINE_VERSION = "0.3.2"
+ENGINE_VERSION = "0.4.0"
 
 
 def _year_earlier(d: date) -> date:
@@ -57,14 +57,26 @@ def _months(start: date, end: date) -> int:
     return (end.year * 12 + end.month) - (start.year * 12 + start.month) + 1
 
 
-class Calendar:
-    """공시가 보여 주는 기말들(재무상태표 자산총계가 있는 날)로 '직전 기말'을 정한다 [0.3.1].
-    전기를 '1년 전'으로 고정하면 6개월 결산 회사(리츠 등)에서 오탐이 난다 (E11: 이리츠코크렙 X04).
-    자산총계가 없으면 12월 결산으로 보고 1년 전."""
+# 공시가 보여 주는 기말을 정하는 재무상태표 계정들 — 하나만(자산총계) 보면 그 칸이 빠진 해가 통째로 사라진다 [0.4.0]
+ANCHORS = {"ifrs-full:Assets", "ifrs-full:Liabilities", "ifrs-full:Equity", "ifrs-full:EquityAndLiabilities",
+           "ifrs-full:CashAndCashEquivalents"}
 
-    def __init__(self, facts: list[Fact], scope: str):
-        self.ends = sorted({f.period.end for f in facts if f.concept == "ifrs-full:Assets" and f.scope == scope
-                            and f.is_statement_body and f.period.kind == "instant"})
+
+def balance_sheet_ends(facts: list[Fact], scope: str | None = None) -> set[date]:
+    return {f.period.end for f in facts if f.concept in ANCHORS and f.is_statement_body
+            and f.period.kind == "instant" and (scope is None or f.scope == scope)}
+
+
+class Calendar:
+    """공시가 보여 주는 기말들로 '직전 기말'을 정한다 [0.3.1].
+    전기를 '1년 전'으로 고정하면 6개월 결산 회사(리츠 등)에서 오탐이 난다 (E11: 이리츠코크렙 X04).
+    기말 = 재무상태표 주요 계정(ANCHORS) 중 하나라도 있는 날 + 공시의 당기말·전기말(extra) [0.4.0].
+    (0.3.1~0.3.2 는 자산총계만 봐서, 당기 자산총계가 빠지면 당기 검사가 통째로 사라졌다 — 사용자 검토)
+    아무것도 없으면 12월 결산으로 보고 1년 전."""
+
+    def __init__(self, facts: list[Fact], scope: str, extra: set[date] | None = None):
+        self.data_ends = sorted(balance_sheet_ends(facts, scope))      # 실제 숫자가 있는 기말 (간격 추정용)
+        self.ends = sorted(set(self.data_ends) | (extra or set()))
 
     def prev_end(self, end: date) -> date | None:
         """end 바로 앞 기말. 공시에 더 이른 기말이 없으면 None (공시가 보여 주는 범위 밖)."""
@@ -80,14 +92,18 @@ class Calendar:
         """직전 기말이 없는 가장 이른 열의 기간 시작일 — 기말 간격(보통 12개월, 리츠는 6개월)으로 추정.
         E12: 이리츠코크렙 2023-12-31 열은 앞 기말이 공시에 없어 12개월로 보다가 판단 불가."""
         months = 12
-        if len(self.ends) >= 2:
-            a, b = self.ends[-2], self.ends[-1]
+        if len(self.data_ends) >= 2:
+            a, b = self.data_ends[-2], self.data_ends[-1]
             months = (b.year * 12 + b.month) - (a.year * 12 + a.month) or 12
         nxt = end + timedelta(days=1)
         return _months_back(nxt, months) if nxt.day == 1 else _year_earlier(end) + timedelta(days=1)
 
 
 OUT_OF_RANGE = "범위 밖"
+# 숫자를 못 정한 이유의 종류 [0.4.0] — 대체식은 '없음'일 때만 시도한다.
+# 값이 충돌하거나 기간이 다른데 그 숫자를 빼는 식으로 넘어가면 '거짓 일치'가 된다
+# (사용자 검토: 환율효과 5·6 이 함께 있으니 환율효과를 뺀 대체식으로 넘어가 일치)
+ABSENT, CONFLICT, OTHER_PERIOD = "없음", "값 충돌", "기간 다름"
 
 
 def target_period(like: Fact, term: Term, cal: Calendar) -> tuple[date | None, date | None]:
@@ -108,30 +124,37 @@ def target_period(like: Fact, term: Term, cal: Calendar) -> tuple[date | None, d
     return (None, None) if prev is None else (_year_earlier(prev) + timedelta(days=1), prev)
 
 
-def find_one(facts: list[Fact], term: Term, scope: str, end: date, like: Fact,
-             cal: Calendar | None = None) -> tuple[Fact | None, str]:
-    """항(term) 하나에 맞는 숫자를 하나로 정한다. (숫자, '') 또는 (None, 못 찾은 이유).
-    이유가 OUT_OF_RANGE 로 시작하면 공시가 보여 주지 않는 기간이라 대사 대상이 아님(해당 없음)."""
+def find_term(facts: list[Fact], term: Term, scope: str, end: date, like: Fact,
+              cal: Calendar | None = None) -> tuple[Fact | None, str, str]:
+    """항(term) 하나에 맞는 숫자를 하나로 정한다. (숫자, '', '') 또는 (None, 못 찾은 이유, 이유 종류).
+    종류: ABSENT(숫자 없음) / CONFLICT(후보 값이 다름) / OTHER_PERIOD(다른 기간만 있음) / OUT_OF_RANGE(공시에 없는 기간)."""
     cal = cal or Calendar(facts, scope)
     start, target_end = target_period(like, term, cal)
     if target_end is None or (term.period == "prior" and cal.earliest() and target_end < cal.earliest()):
-        return None, f"{OUT_OF_RANGE}: {term} ({scope}) 의 기간이 공시에 없음"
+        return None, f"{OUT_OF_RANGE}: {term} ({scope}) 의 기간이 공시에 없음", OUT_OF_RANGE
     cands = [f for f in facts
              if f.concept == term.concept and f.scope == scope and f.other_dims == term.dims_key
              and f.period.end == target_end and f.unit == like.unit]
     if not cands:
-        return None, f"{term} ({scope} {target_end}) 숫자 없음"
+        return None, f"{term} ({scope} {target_end}) 숫자 없음", ABSENT
     # 기간 숫자는 시작일까지 맞아야 같은 기간이다 — 다른 기간으로 대신 맞추지 않는다 [0.3.0]
     same = [f for f in cands if f.period.kind == "instant" or f.period.start == start]
     if not same:
         others = ", ".join(sorted({str(f.period) for f in cands})[:4])
         return None, (f"{term} ({scope}) 같은 기간({start}~{target_end}) 숫자 없음 — "
-                      f"다른 기간 숫자만 있음: {others} (기간이 다르면 대사하지 않음)")
+                      f"다른 기간 숫자만 있음: {others} (기간이 다르면 대사하지 않음)"), OTHER_PERIOD
     cands = same
     if len({f.value for f in cands}) > 1:
         values = ", ".join(f"{f.value:,}({f.period})" for f in cands[:4])
-        return None, f"{term} ({scope} {target_end}) 후보가 여럿이고 값이 다름: {values}"
-    return cands[0], ""
+        return None, f"{term} ({scope} {target_end}) 후보가 여럿이고 값이 다름: {values}", CONFLICT
+    return cands[0], "", ""
+
+
+def find_one(facts: list[Fact], term: Term, scope: str, end: date, like: Fact,
+             cal: Calendar | None = None) -> tuple[Fact | None, str]:
+    """find_term 의 짧은 형태 (이유 종류 없이)."""
+    f, why, _ = find_term(facts, term, scope, end, like, cal)
+    return f, why
 
 
 def _evidence(role: str, term: Term, f: Fact, rcept_no: str = "") -> Evidence:
@@ -171,20 +194,36 @@ def check_equation(rule: Rule, eq: Equation, facts: list[Fact], ends: set[date] 
                   and f.other_dims == eq.total.dims_key]
         if ends:
             results.extend(missing_totals(rule, eq, facts, scope, ends, {f.period.end for f in totals}))
-        cal = Calendar(facts, scope)
+        cal = Calendar(facts, scope, ends)
         groups = [eq.parts, *eq.alt_parts]
         for total in sorted(totals, key=lambda f: f.period.end, reverse=True):
-            # 구성요소 묶음을 순서대로 시도 — 처음으로 숫자를 다 찾은 묶음을 쓴다 (대체식, 0.3.1)
-            tries = []
+            # 구성요소 묶음을 순서대로 시도 — 처음으로 숫자를 다 찾은 묶음을 쓴다 (대체식, 0.3.1).
+            # 단, 다음 묶음으로 넘어가는 건 숫자가 '없어서' 실패했을 때만 [0.4.0]. 값 충돌·다른 기간이면 거기서 판단 불가.
+            tries, stop = [], None
             for group in groups:
-                parts, problems = [], []
+                parts, problems, kinds = [], [], set()
                 for term in group:
-                    f, why = find_one(facts, term, scope, total.period.end, total, cal)
-                    (problems.append(why) if f is None else parts.append((term, f)))
+                    f, why, kind = find_term(facts, term, scope, total.period.end, total, cal)
+                    if f is None:
+                        problems.append(why)
+                        kinds.add(kind)
+                    else:
+                        parts.append((term, f))
                 tries.append((group, parts, problems))
                 if not problems:
                     break
-            group, parts, problems = tries[-1] if not tries[-1][2] else tries[0]
+                if kinds - {ABSENT, OUT_OF_RANGE}:
+                    stop = tries[-1]            # 충돌·기간 다름 — 대체식으로 피해 가지 않는다
+                    break
+            if not tries[-1][2]:
+                group, parts, problems = tries[-1]
+            elif stop is not None:
+                group, parts, problems = stop
+                if len(tries) > 1:
+                    problems = problems + ["(숫자가 충돌하거나 기간이 달라 대체식으로 넘어가지 않음)"]
+                tries = [stop]
+            else:
+                group, parts, problems = tries[0]
             if problems and all(p.startswith(OUT_OF_RANGE) for p in problems):
                 continue                        # 공시가 보여 주지 않는 기간(전전기 등)이 필요 → 해당 없음
             used_alt = group is not eq.parts
@@ -222,9 +261,15 @@ def continuity_pattern(mine: Fact, other: Fact, mine_by: dict[str, list[Fact]],
     elsewhere_then = prior_by_value.get((mine.scope, mine.period, a), set()) - {mine.concept}
     elsewhere_now = {f.concept for fs in mine_by.values() for f in fs
                      if f.scope == mine.scope and f.period == mine.period and f.value == b} - {mine.concept}
-    if a != 0 and b != 0 and elsewhere_then and elsewhere_now:
+    # 같은 상대 계정이 양방향에서 확인될 때만 '뒤바뀜' [0.4.0] — 예전엔 한 값은 B, 다른 값은 C 에 있어도 뒤바뀜이라 했다
+    # (사용자 검토: 16개사 '행 뒤바뀜' 18건 중 10건은 같은 상대 계정이 없었음)
+    swapped = elsewhere_then & elsewhere_now
+    if a != 0 and b != 0 and swapped:
+        names = ", ".join(sorted(c.split(":")[1] for c in swapped)[:2])
+        return "행 뒤바뀜", f"{names} 과(와) 값을 서로 주고받음 (양쪽 공시에서 확인) — 표의 행에 태그를 잘못 붙였는지 확인"
+    if a != 0 and b != 0 and (elsewhere_then or elsewhere_now):
         names = ", ".join(sorted(c.split(":")[1] for c in elsewhere_then | elsewhere_now)[:2])
-        return "행 뒤바뀜", f"다른 계정({names})과 값이 서로 바뀐 듯 — 표의 행에 태그를 잘못 붙였는지 확인"
+        return "같은 금액 다른 계정", f"같은 금액이 다른 계정({names})에 있음 — 재분류일 수도, 태그를 잘못 붙였을 수도 (서로 바뀐 건 확인 안 됨)"
     if a != 0 and b != 0:
         n = abs(a / b).log10()
         if abs(n - n.to_integral_value()) < Decimal("1e-9") and n.to_integral_value() != 0:
@@ -392,14 +437,12 @@ def check_nonnegative(rule: Rule, facts: list[Fact]) -> list[CheckResult]:
 
 
 def report_ends(factset: FactSet) -> set[date]:
-    """사업보고서가 반드시 보여 주는 기말: 당기말·전기말. 재무상태표의 가장 늦은 두 기말 (6개월 결산도 맞게, 0.3.1).
-    자산총계가 없으면 12월 결산으로 본다."""
-    ends = sorted({f.period.end for f in factset.facts if f.concept == "ifrs-full:Assets"
-                   and f.is_statement_body and f.period.kind == "instant"})
-    if ends:
-        return set(ends[-2:])
-    y = factset.filing.fiscal_year
-    return {date(y, 12, 31), date(y - 1, 12, 31)}
+    """사업보고서가 반드시 보여 주는 기말: 당기말·전기말.
+    당기말은 공시 자체(사업연도 12월 말)로 정한다 — 숫자가 있는 날짜로 고르면 빠진 칸이 있는 해가 사라짐 [0.4.0].
+    전기말은 재무상태표 주요 계정이 있는 날 중 당기말 바로 앞 (6개월 결산도 맞게), 없으면 1년 전."""
+    cur = date(factset.filing.fiscal_year, 12, 31)
+    earlier = sorted(e for e in balance_sheet_ends(factset.facts) if e < cur)
+    return {cur, earlier[-1] if earlier else _year_earlier(cur)}
 
 
 def run(catalog: Catalog, factset: FactSet, prior: FactSet | None = None) -> Report:
@@ -424,10 +467,11 @@ def run(catalog: Catalog, factset: FactSet, prior: FactSet | None = None) -> Rep
         elif rule.kind == "sign":
             results.extend(check_sign(rule, factset.facts))
         elif rule.kind == "magnitude":
-            if any(f.concept == "ifrs-full:Assets" and f.is_statement_body and f.unit == "KRW" for f in factset.facts):
+            if any(f.concept == "ifrs-full:Assets" and f.is_statement_body and f.unit == "KRW" and f.value > 0
+                   for f in factset.facts):
                 results.extend(check_magnitude(rule, factset.facts))
-            else:
-                skipped[rule.id] = "본문 자산총계(원화)가 없어 기준을 정할 수 없음"
+            else:                               # 0 이하면 기준이 될 수 없음 (0으로 나누기로 검사 전체가 멈춤, 사용자 검토)
+                skipped[rule.id] = "본문 자산총계(원화)가 없거나 0 이하라 기준을 정할 수 없음"
         elif rule.kind == "range":
             results.extend(check_range(rule, factset.facts))
         elif rule.kind == "decimals":

@@ -100,3 +100,16 @@ class ReportStore:
             if len(out) >= limit:
                 break
         return out
+
+    def checked_rcept_nos(self) -> set[str]:
+        """검사를 끝낸(완료) 공시의 접수번호들 — 감시가 같은 공시를 다시 검사하지 않게 (6-1b).
+        실패한 검사는 넣지 않는다 → 다음 감시 때 다시 시도."""
+        out = set()
+        for path in self.dir.glob("*.json") if self.dir.exists() else []:
+            try:
+                r = StoredReport.model_validate_json(path.read_text(encoding="utf-8"))
+            except ValueError:
+                continue
+            if r.status == "완료" and r.result:
+                out.add(r.result.filing.rcept_no)
+        return out

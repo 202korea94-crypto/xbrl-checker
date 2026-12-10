@@ -96,7 +96,7 @@ def main(argv=None) -> int:
         if pats:
             print("      연속성 불일치 모양: " + ", ".join(f"{k} {v}" for k, v in pats.most_common()))
         # 사람이 먼저 볼 것부터: 규모·범위(X07·X08) → 행 뒤바뀜·부호 반대 → 나머지
-        order = {"": 0, "행 뒤바뀜": 1, "부호 반대": 2, "단위": 3, "기타": 4, "소액": 5}
+        order = {"": 0, "행 뒤바뀜": 1, "부호 반대": 2, "단위": 3, "같은 금액 다른 계정": 4, "기타": 5, "소액": 6}
         for r in sorted(rep_o.findings, key=lambda x: order.get(x.pattern, 9))[:8]:
             print(f"      ❌ 원본 {r.rule_id}{' [' + r.pattern + ']' if r.pattern else ''} {r.scope} {r.period_end} {r.equation[:90]} — "
                   f"{'차이 ' + format(r.difference, ',') if r.difference is not None else '값 ' + format(r.actual, ',')}"

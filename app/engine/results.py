@@ -58,7 +58,7 @@ class CheckResult(BaseModel):
     excess: Decimal | None = None
     evidence: list[Evidence] = []
     reason: str = ""              # 판단 불가·불일치일 때 사람이 읽을 설명
-    pattern: str = ""             # 연속성 불일치의 모양: 부호 반대 / 행 뒤바뀜 / 단위 / 소액 / 기타 (3-1d)
+    pattern: str = ""             # 연속성 불일치의 모양: 부호 반대 / 행 뒤바뀜 / 단위 / 같은 금액 다른 계정 / 소액 / 기타 (3-1d, 0.4.0)
 
     @property
     def is_finding(self) -> bool:

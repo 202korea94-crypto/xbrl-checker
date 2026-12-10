@@ -51,6 +51,8 @@ class ValidateRequest(BaseModel):
     year: int = Field(ge=2015, le=2100, description="사업연도", examples=[2025])
     with_prior: bool = Field(True, description="전년도 공시도 준비해 연속성 규칙(X05·X09)까지 돌릴지")
     refresh: bool = Field(False, description="이미 받은 공시가 있어도 DART 에서 다시 받기 (새 정정공시 확인용)")
+    rcept_no: str | None = Field(None, pattern=r"^\d{14}$", examples=["20260701000624"],
+                                 description="이 접수번호의 공시만 검사 (정정본 고정). n8n 감시는 반드시 넣는다")
 
 
 class JobAccepted(BaseModel):

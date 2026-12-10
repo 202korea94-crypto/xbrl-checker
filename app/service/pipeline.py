@@ -59,15 +59,22 @@ def find_local_zip(query: str, year: int, raw_dir: Path) -> Path | None:
     return None
 
 
-def default_fetcher(query: str, year: int) -> Path:
-    """DART 에서 받기 (scripts.fetch 재사용). 인증키가 없으면 사람이 읽을 수 있는 실패로."""
+def find_zip_by_rcept(rcept_no: str, raw_dir: Path) -> Path | None:
+    """접수번호로 정확히 그 공시의 원본 찾기 (정정 버전 폴더 포함)."""
+    hits = sorted(raw_dir.rglob(f"*_{rcept_no}.zip")) if re.fullmatch(r"\d{14}", rcept_no) else []
+    return hits[0] if hits else None
+
+
+def default_fetcher(query: str, year: int, rcept_no: str | None = None) -> Path:
+    """DART 에서 받기 (scripts.fetch 재사용). 인증키가 없으면 사람이 읽을 수 있는 실패로.
+    rcept_no 가 있으면 바로 그 공시를 받는다 (정정본을 발견했는데 원본을 검사하는 일이 없게, 6-1b)."""
     from app.sources.dart_client import DartError
     from scripts.fetch import fetch
     settings = get_settings()
     if not settings.has_dart_key():
         raise PipelineError("DART 인증키가 없어 새 공시를 받을 수 없습니다 (.env 의 DART_API_KEY). 이미 받은 공시만 검사 가능")
     try:
-        meta = fetch(query, year)
+        meta = fetch(query, year, rcept_no=rcept_no)
     except (DartError, ValueError) as e:
         raise PipelineError(str(e)) from None
     return settings.raw_dir / meta["zip_file"]
@@ -95,14 +102,22 @@ class Pipeline:
         self.raw_dir = raw_dir or get_settings().raw_dir
         self.facts_dir = facts_dir
 
-    def prepare(self, query: str, year: int, refresh: bool, step: Step) -> Prepared:
+    def prepare(self, query: str, year: int, refresh: bool, step: Step, rcept_no: str | None = None) -> Prepared:
         notes = []
         step("받기")
-        zip_path = None if refresh else find_local_zip(query, year, self.raw_dir)
-        if zip_path is None:
-            zip_path = self.fetcher(query, year)
+        if rcept_no:
+            # 접수번호가 정해진 요청: 회사·연도로 '아무 버전'이나 고르지 않고 그 공시만 쓴다 (6-1b, 사용자 검토 E13)
+            zip_path = find_zip_by_rcept(rcept_no, self.raw_dir)
+            if zip_path is None:
+                zip_path = self.fetcher(query, year, rcept_no)
+            else:
+                notes.append(f"이미 받은 공시 사용: {zip_path.name} (요청한 접수번호 그대로)")
         else:
-            notes.append(f"이미 받은 공시 사용: {zip_path.name} (최신 정정 확인은 refresh=true)")
+            zip_path = None if refresh else find_local_zip(query, year, self.raw_dir)
+            if zip_path is None:
+                zip_path = self.fetcher(query, year)
+            else:
+                notes.append(f"이미 받은 공시 사용: {zip_path.name} (최신 정정 확인은 refresh=true)")
         step("읽기")
         facts_path = fact_store.facts_path(zip_path, self.facts_dir)
         try:
@@ -118,8 +133,10 @@ class Pipeline:
         return Prepared(stored.factset, zip_path, notes)
 
     def validate(self, query: str, year: int, with_prior: bool = True, refresh: bool = False,
-                 step: Step = lambda s: None) -> tuple[Report, list[str]]:
-        cur = self.prepare(query, year, refresh, step)
+                 step: Step = lambda s: None, rcept_no: str | None = None) -> tuple[Report, list[str]]:
+        cur = self.prepare(query, year, refresh, step, rcept_no)
+        if rcept_no and cur.factset.filing.rcept_no != rcept_no:      # 마지막 안전장치 — 다른 공시를 검사했다면 실패로
+            raise PipelineError(f"요청한 접수번호 {rcept_no} 가 아닌 {cur.factset.filing.rcept_no} 를 읽었습니다")
         notes = list(cur.notes)
         prior = None
         if with_prior:

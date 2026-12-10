@@ -145,7 +145,7 @@ def _job_out(job: Job, jobs: JobQueue) -> JobOut:
 @app.post("/validate", response_model=JobAccepted, status_code=status.HTTP_202_ACCEPTED,
           summary="검사 요청 (접수번호를 바로 돌려줌)")
 def validate(req: ValidateRequest, jobs: JobsDep) -> JobAccepted:
-    job, created = jobs.submit(req.corp.strip(), req.year, req.with_prior, req.refresh)
+    job, created = jobs.submit(req.corp.strip(), req.year, req.with_prior, req.refresh, req.rcept_no)
     return JobAccepted(job_id=job.job_id, status=job.status, queued_position=jobs.position(job.job_id),
                        duplicate=not created, check_url=f"/jobs/{job.job_id}")
 
@@ -225,9 +225,13 @@ UI_URL = os.environ.get("XBRL_UI_URL", "http://localhost:8501")
 
 @app.get("/dart/annual-reports", response_model=list[NewFiling], summary="최근 새로 나온 사업보고서 (n8n 감시용)",
          responses={503: {"description": "서버에 DART 인증키가 없음"}, 502: {"description": "DART 오류"}})
-def new_annual_reports(days: int = Query(1, ge=1, le=90, description="오늘 포함 며칠 전부터"),
-                       listed_only: bool = Query(True, description="상장사(종목코드 있음)만")) -> list[NewFiling]:
-    """DART 키는 이 서버의 .env 에만 있다 — n8n 에 키를 넣지 않아도 된다."""
+def new_annual_reports(store: StoreDep, jobs: JobsDep,
+                       days: int = Query(3, ge=1, le=90, description="오늘 포함 며칠 전부터 (넉넉히 — 겹치는 건 unchecked 가 거름)"),
+                       listed_only: bool = Query(True, description="상장사(종목코드 있음)만"),
+                       unchecked: bool = Query(True, description="이미 검사를 끝냈거나 검사 중인 접수번호는 빼기")) -> list[NewFiling]:
+    """DART 키는 이 서버의 .env 에만 있다 — n8n 에 키를 넣지 않아도 된다.
+    '오늘 0시부터'만 보면 어제 오전 감시 이후 접수된 공시가 빠진다 → 며칠을 넉넉히 보고, 이미 검사한 접수번호를 서버가 뺀다 (6-1b).
+    상태(무엇을 검사했나)는 서버의 결과 파일이 기억하므로 n8n 은 단순하게 둔다."""
     settings = get_settings()
     if not settings.has_dart_key():
         raise HTTPException(status_code=503, detail="서버에 DART 인증키가 없습니다 (.env 의 DART_API_KEY)")
@@ -237,8 +241,12 @@ def new_annual_reports(days: int = Query(1, ge=1, le=90, description="오늘 포
             (end - timedelta(days=days - 1)).strftime("%Y%m%d"), end.strftime("%Y%m%d"))
     except DartError as e:
         raise HTTPException(status_code=502, detail=str(e)) from None
+    done = (store.checked_rcept_nos() | {j.rcept_no for j in jobs.jobs.values() if j.rcept_no and j.status in ("대기", "진행")}
+            if unchecked else set())
     out = []
     for d in rows:
+        if d["rcept_no"] in done:
+            continue
         m = _re.search(r"\((\d{4})\.12\)", d.get("report_nm", ""))
         if listed_only and not d.get("stock_code", "").strip():
             continue

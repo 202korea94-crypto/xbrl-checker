@@ -40,10 +40,14 @@
           "parameters": [
             {
               "name": "days",
-              "value": "1"
+              "value": "3"
             },
             {
               "name": "listed_only",
+              "value": "true"
+            },
+            {
+              "name": "unchecked",
               "value": "true"
             }
           ]
@@ -113,7 +117,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ corp: $json.stock_code, year: $json.fiscal_year, with_prior: true }) }}"
+        "jsonBody": "={{ JSON.stringify({ corp: $json.corp_code, year: $json.fiscal_year, rcept_no: $json.rcept_no, with_prior: true }) }}"
       }
     },
     {
