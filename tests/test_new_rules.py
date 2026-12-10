@@ -54,3 +54,15 @@ def test_all_body_continuity_covers_every_body_concept_and_catches_row_swap():
 def test_rule_fields_must_match_kind(bad):
     with pytest.raises(ValidationError):
         Rule.model_validate(bad)
+
+
+def test_continuity_pattern_labels_what_kind_of_difference():
+    cur = filing(2025, fact("ProvisionA", 222 * M, period=inst(E24)), fact("ProvisionB", 27 * M, period=inst(E24)),
+                 fact("DeferredTaxLiabilityAsset", -50 * M, period=inst(E24)),
+                 fact("Revenue", 1_000 * M, period=inst(E24)), fact("Cash", 900 * M, period=inst(E24)))
+    old = filing(2024, fact("ProvisionA", 27 * M, period=inst(E24)), fact("ProvisionB", 222 * M, period=inst(E24)),
+                 fact("DeferredTaxLiabilityAsset", 50 * M, period=inst(E24)),
+                 fact("Revenue", 1_000_000 * M, period=inst(E24)), fact("Cash", 700 * M, period=inst(E24)))
+    got = {r.equation.split(" ")[0]: r.pattern for r in run(catalog(X09), cur, prior=old).findings}
+    assert got == {"ProvisionA": "행 뒤바뀜", "ProvisionB": "행 뒤바뀜", "DeferredTaxLiabilityAsset": "부호 반대",
+                   "Revenue": "단위", "Cash": "기타"}

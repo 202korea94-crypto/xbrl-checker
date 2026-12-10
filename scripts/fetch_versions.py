@@ -63,6 +63,33 @@ def fetch_versions(query: str, year: int, client: DartClient, out_dir) -> list[d
     return rows
 
 
+def fetch_prior(query: str, year: int, client: DartClient, raw_dir) -> str:
+    """전년도 사업보고서 — 최종 정정본에 XBRL 이 없으면(정정 때 XBRL 을 다시 내지 않음) 그 앞 버전으로 내려간다.
+    3-1d: GS건설 2024 최종 정정본이 'XBRL 없음(013)'이었음. 어느 버전을 썼는지 결과에 적는다."""
+    try:
+        meta = fetch(query, year, client=client, raw_dir=raw_dir)
+        return f"{meta['filing']['report_nm']} [{'이미 있음' if meta['skipped'] else '받음'}]"
+    except DartError as first:
+        corp = client.find_corp(query)
+        for filing in reversed(client.list_annual_versions(corp, year)[:-1]):    # 최종본은 방금 실패
+            stem = f"{corp.corp_code}_{year}_{filing.rcept_no}"
+            if (raw_dir / f"{stem}.zip").exists():
+                return f"{filing.report_nm} {filing.rcept_dt} [이미 있음 — 최종본 XBRL 없음]"
+            try:
+                content = client.download_xbrl(filing)
+            except DartError:
+                continue
+            raw_dir.mkdir(parents=True, exist_ok=True)
+            (raw_dir / f"{stem}.zip").write_bytes(content)
+            meta = {"corp": corp.model_dump(), "fiscal_year": year, "filing": filing.model_dump(),
+                    "zip_file": f"{stem}.zip", "sha256": hashlib.sha256(content).hexdigest(), "bytes": len(content),
+                    "note": f"최종 정정본 XBRL 없음({first.status}) → 이 버전 사용",
+                    "fetched_at": datetime.now().isoformat(timespec="seconds"), "source": "Open DART fnlttXbrl.xml"}
+            (raw_dir / f"{stem}.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+            return f"{filing.report_nm} {filing.rcept_dt} [받음 — 최종본 XBRL 없어 이 버전 사용]"
+        return f"[실패] XBRL 이 있는 버전 없음 ({first})"
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="정정된 사업보고서의 모든 버전 XBRL 받기")
     p.add_argument("queries", nargs="*", help="회사명(정확히) 또는 종목코드")
@@ -97,11 +124,7 @@ def main(argv=None) -> int:
         if sum(1 for r in rows if r.get("xbrl")) < 2:
             print("   ⚠ XBRL 이 있는 버전이 2개 미만 → 비교 불가")
         if args.with_prior:
-            try:
-                meta = fetch(q, args.year - 1, client=client)
-                print(f"   전년도 {args.year - 1}: {meta['filing']['report_nm']} [{'이미 있음' if meta['skipped'] else '받음'}]")
-            except DartError as e:
-                print(f"   전년도 {args.year - 1}: [실패] {e}")
+            print(f"   전년도 {args.year - 1}: {fetch_prior(q, args.year - 1, client, settings.raw_dir)}")
     print("\n다음: python -m scripts.build_facts --versions"
           + ("  →  python -m scripts.build_facts" if args.with_prior else "") + "  →  python -m scripts.diff_versions")
     return 0

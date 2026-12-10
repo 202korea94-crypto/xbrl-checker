@@ -134,3 +134,25 @@ def test_list_annual_versions_keeps_original_and_corrections_in_order():
     c = fake_dart()
     vs = c.list_annual_versions(c.find_corp("005930"), 2025)
     assert [v.rcept_no for v in vs] == ["20260310000001", "20260402000009"]   # 원본 → 정정, 2024 는 제외
+
+
+
+def test_prior_falls_back_to_older_version_when_latest_has_no_xbrl(tmp_path):
+    """GS건설 2024 처럼 최종 정정본에 XBRL 이 없으면 그 앞 버전(원본)을 받는다."""
+    from scripts.fetch_versions import fetch_prior
+
+    no_xbrl = "<result><status>013</status><message>없음</message></result>".encode("utf-8")
+
+    def handler(request):
+        path = request.url.path
+        if path.endswith("corpCode.xml"):
+            return httpx.Response(200, content=_zip({"CORPCODE.xml": CORP_XML}))
+        if path.endswith("list.json"):
+            return httpx.Response(200, json=LIST_JSON)
+        if request.url.params["rcept_no"] == "20260402000009":                 # 최종 정정본
+            return httpx.Response(200, content=no_xbrl)
+        return httpx.Response(200, content=XBRL_ZIP)
+
+    c = DartClient(KEY, http=httpx.Client(transport=httpx.MockTransport(handler)))
+    msg = fetch_prior("005930", 2025, c, tmp_path)
+    assert "이 버전 사용" in msg and (tmp_path / "00126380_2025_20260310000001.zip").exists()

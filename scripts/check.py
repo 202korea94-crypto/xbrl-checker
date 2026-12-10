@@ -63,7 +63,7 @@ def main(argv=None) -> int:
             print("  [상세] 단위: 백만 원")
         for r in shown:
             mark = {"일치": "✅", "불일치": "❌", "판단 불가": "❓"}[r.status]
-            print(f"  {mark} {r.rule_id} {r.scope} {r.period_end} {r.equation}")
+            print(f"  {mark} {r.rule_id}{' [' + r.pattern + ']' if r.pattern else ''} {r.scope} {r.period_end} {r.equation}")
             if r.status != "판단 불가":
                 print(f"       실제 {money(r.actual)} / 계산 {money(r.expected)} / 차이 {money(r.difference)} "
                       f"(허용 {r.tolerance:,}원)")

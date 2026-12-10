@@ -24,6 +24,7 @@ range 규칙(X08, 3-1c): 지분율처럼 범위가 정해진 계정이 범위 �
 from __future__ import annotations
 
 from datetime import date, datetime
+from decimal import Decimal
 
 from app.engine.results import CheckResult, Evidence, Report
 from app.engine.tolerance import compare
@@ -94,6 +95,29 @@ def _body_key(f: Fact) -> tuple:
     return (f.concept, f.scope, f.period.kind, f.period.start, f.period.end, f.unit)
 
 
+def continuity_pattern(mine: Fact, other: Fact, mine_by: dict[str, list[Fact]],
+                       prior_by_value: dict[tuple, set[str]]) -> tuple[str, str]:
+    """두 공시의 같은 칸이 다를 때 '어떻게' 다른지 (3-1d, E5).
+    재작성·재분류로 생기는 정상 차이(기타)와, 태깅 실수의 모양(부호·뒤바뀜·단위)을 나눠 사람이 먼저 볼 것을 고르게 한다."""
+    a, b = mine.value, other.value
+    if a == -b:
+        return "부호 반대", "같은 금액을 두 해 공시에서 반대 부호로 태깅 — 둘 중 한 해는 부호 오류"
+    # 행 뒤바뀜: 이번 공시의 이 값이 전기 공시에서는 다른 계정의 값이고, 전기 공시의 이 값이 이번 공시의 다른 계정에 있음
+    elsewhere_then = prior_by_value.get((mine.scope, mine.period, a), set()) - {mine.concept}
+    elsewhere_now = {f.concept for fs in mine_by.values() for f in fs
+                     if f.scope == mine.scope and f.period == mine.period and f.value == b} - {mine.concept}
+    if a != 0 and b != 0 and elsewhere_then and elsewhere_now:
+        names = ", ".join(sorted(c.split(":")[1] for c in elsewhere_then | elsewhere_now)[:2])
+        return "행 뒤바뀜", f"다른 계정({names})과 값이 서로 바뀐 듯 — 표의 행에 태그를 잘못 붙였는지 확인"
+    if a != 0 and b != 0:
+        n = abs(a / b).log10()
+        if abs(n - n.to_integral_value()) < Decimal("1e-9") and n.to_integral_value() != 0:
+            return "단위", f"{abs(a / b):,.0f}배 차이 — 원·천 원·백만 원 단위 혼동"
+        if abs(a - b) <= abs(b) * Decimal("0.001"):
+            return "소액", "0.1% 이하 차이 — 반올림·단위 표시(decimals) 차이일 가능성"
+    return "기타", "재작성(오류수정·회계정책 변경)·재분류면 주석의 전기 재작성 설명 확인, 아니면 입력 실수 의심"
+
+
 def check_continuity(rule: Rule, current: FactSet, prior: FactSet) -> list[CheckResult]:
     """X05: 두 공시에 함께 들어 있는 같은 기간 숫자가 같은지.
     예) 2025 공시의 2024년 말 자산 = 2024 공시의 2024년 말 자산 / 2023년 말끼리도 (겹치는 기간 전부)."""
@@ -108,6 +132,11 @@ def check_continuity(rule: Rule, current: FactSet, prior: FactSet) -> list[Check
     for f in prior.facts:
         if f.is_statement_body and f.scope in rule.scopes:
             prior_by_key.setdefault(_body_key(f), []).append(f)
+    # 행 뒤바뀜 판정용: 전기 공시에서 (scope, 기간, 값) → 계정들
+    prior_by_value: dict[tuple, set[str]] = {}
+    for f in prior.facts:
+        if f.is_statement_body and f.scope in rule.scopes and f.value != 0:
+            prior_by_value.setdefault((f.scope, f.period, f.value), set()).add(f.concept)
     concepts = sorted(mine_by) if rule.all_body else rule.concepts
     for concept in concepts:
         mine = mine_by.get(concept, [])
@@ -129,10 +158,11 @@ def check_continuity(rule: Rule, current: FactSet, prior: FactSet) -> list[Check
                 continue
             other = cands[0]
             c = compare(f, [(other, 1)])
-            reason = "" if c.consistent else (
-                f"{prior.filing.fiscal_year} 공시와 {c.difference:,} 다름 — 재작성(오류수정·회계정책 변경)이면 "
-                f"주석 설명 확인, 아니면 입력 실수 의심")
-            results.append(CheckResult(**base, status="일치" if c.consistent else "불일치",
+            pattern, reason = "", ""
+            if not c.consistent:
+                pattern, why = continuity_pattern(f, other, mine_by, prior_by_value)
+                reason = f"{prior.filing.fiscal_year} 공시와 {c.difference:,} 다름 [{pattern}] — {why}"
+            results.append(CheckResult(**base, status="일치" if c.consistent else "불일치", pattern=pattern,
                                        actual=c.actual, expected=c.expected, difference=c.difference,
                                        tolerance=c.tolerance, excess=c.excess, reason=reason,
                                        evidence=[ev_mine, _evidence("전기 공시", term, other, prior.filing.rcept_no)]))
