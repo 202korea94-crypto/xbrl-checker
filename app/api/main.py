@@ -14,6 +14,9 @@ app/api/main.py — FastAPI 앱 [⑤ 창구 층, 4-1]
   GET  /reports          저장된 검사 결과 목록 (회사·연도로 거르기) (4-3)
   GET  /reports/{id}     저장된 검사 결과 하나 (4-3)
   GET  /reports/{id}/findings/{n}/tables   n번째 불일치의 근거 숫자를 원래 표 모양으로 (5-2)
+  GET  /dart/annual-reports   최근 며칠 사이 새로 나온 사업보고서 목록 (n8n 감시용, 서버의 DART 키 사용) (6-1)
+  GET  /reports/{id}/digest   메일에 붙일 요약 (제목·본문·화면 링크) (6-1)
+  GET  /jobs/{id}?wait=초     끝날 때까지 기다렸다가 응답 (n8n 용) (6-1)
 
 설계 메모
   - 규칙 목록은 서버가 켜질 때 한 번 읽는다(get_catalog 를 캐시). 매 요청마다 YAML·CSV 를 읽을 필요가 없다.
@@ -149,8 +152,9 @@ def validate(req: ValidateRequest, jobs: JobsDep) -> JobAccepted:
 
 @app.get("/jobs/{job_id}", response_model=JobOut, summary="검사 상태와 결과",
          responses={404: {"description": "없는 접수번호"}})
-def get_job(job_id: str, jobs: JobsDep, store: StoreDep) -> JobOut:
-    job = jobs.jobs.get(job_id)
+def get_job(job_id: str, jobs: JobsDep, store: StoreDep,
+            wait: int = Query(0, ge=0, le=900, description="끝날 때까지 최대 몇 초 기다릴지 (0 = 바로 응답)")) -> JobOut:
+    job = jobs.wait(job_id, wait) if wait else jobs.jobs.get(job_id)
     if job is not None:
         return _job_out(job, jobs)
     saved = store.get(job_id)                    # 서버를 다시 켰어도 끝난 작업은 파일에 있다
@@ -205,3 +209,88 @@ def finding_tables(report_id: str, n: int, store: StoreDep) -> list[TableOut]:
     if not tables:
         raise HTTPException(status_code=404, detail="원본 공시 파일(data/raw)이나 숫자 파일(data/facts)이 이 PC 에 없습니다")
     return sorted(tables.values(), key=lambda t: t.which != "이번 공시")
+
+
+# ---- 6-1: n8n 자동화 ----
+import os  # noqa: E402
+import re as _re  # noqa: E402
+from datetime import date, timedelta  # noqa: E402
+
+from app.api.schemas import Digest, NewFiling  # noqa: E402
+from app.settings import get_settings  # noqa: E402
+from app.sources.dart_client import DartClient, DartError  # noqa: E402
+
+UI_URL = os.environ.get("XBRL_UI_URL", "http://localhost:8501")
+
+
+@app.get("/dart/annual-reports", response_model=list[NewFiling], summary="최근 새로 나온 사업보고서 (n8n 감시용)",
+         responses={503: {"description": "서버에 DART 인증키가 없음"}, 502: {"description": "DART 오류"}})
+def new_annual_reports(days: int = Query(1, ge=1, le=90, description="오늘 포함 며칠 전부터"),
+                       listed_only: bool = Query(True, description="상장사(종목코드 있음)만")) -> list[NewFiling]:
+    """DART 키는 이 서버의 .env 에만 있다 — n8n 에 키를 넣지 않아도 된다."""
+    settings = get_settings()
+    if not settings.has_dart_key():
+        raise HTTPException(status_code=503, detail="서버에 DART 인증키가 없습니다 (.env 의 DART_API_KEY)")
+    end = date.today()
+    try:
+        rows = DartClient(settings.dart_api_key).list_annual_reports_between(
+            (end - timedelta(days=days - 1)).strftime("%Y%m%d"), end.strftime("%Y%m%d"))
+    except DartError as e:
+        raise HTTPException(status_code=502, detail=str(e)) from None
+    out = []
+    for d in rows:
+        m = _re.search(r"\((\d{4})\.12\)", d.get("report_nm", ""))
+        if listed_only and not d.get("stock_code", "").strip():
+            continue
+        out.append(NewFiling(rcept_no=d["rcept_no"], rcept_dt=d.get("rcept_dt", ""), corp_code=d.get("corp_code", ""),
+                             corp_name=d.get("corp_name", ""), stock_code=d.get("stock_code", "").strip(),
+                             report_nm=d.get("report_nm", ""), fiscal_year=int(m.group(1)) if m else None,
+                             corrected="정정" in d.get("report_nm", "")))
+    return out
+
+
+def make_digest(saved: StoredReport, ui_url: str = UI_URL) -> Digest:
+    """메일 요약 — 화면과 같은 기준(꼭 확인 → 확인 권장 → 참고)으로 앞의 몇 건만, 나머지는 화면 링크로."""
+    from ui.view import finding_rows, headline, todo, tone   # 화면과 같은 색·순서 기준을 그대로 쓴다
+    link = f"{ui_url}/?report={saved.report_id}"
+    if saved.result is None:
+        subj = f"[XBRL 검사 실패] {saved.corp} {saved.year}"
+        text = f"{subj}\n이유: {saved.error}\n"
+        return Digest(report_id=saved.report_id, has_findings=False, subject=subj, text=text,
+                      html=f"<p>{subj}</p><p>이유: {saved.error}</p>", ui_url=link)
+    res = saved.result.model_dump(mode="json")
+    f0 = res["filing"]
+    rows = finding_rows(res["findings"])
+    n = {"의심": 0, "경고": 0, "참고": 0}
+    for r in rows:
+        n[r["_tone"]] += 1
+    subj = (f"[XBRL 검사] {f0['corp_name']} {f0['fiscal_year']} 사업보고서 — "
+            + (f"꼭 확인 {n['의심']} · 확인 권장 {n['경고']} · 참고 {n['참고']}" if rows else "불일치 없음"))
+    lines, items = [subj, f"접수번호 {f0['rcept_no']} · 규칙 {res['catalog_version']}", ""], []
+    for r in rows[:8]:
+        f = res["findings"][r["_i"]]
+        lines += [f"- [{r['구분']}] {f['rule_id']} {f['scope']} {f['period_end']}: {headline(f)}", f"    확인할 것: {todo(f)}"]
+        color = {"의심": "#fbe8ec", "경고": "#fdf1dc", "참고": "#eef2f5"}[tone(f)]
+        items.append(f'<li style="background:{color};padding:6px;margin:4px 0;list-style:none">'
+                     f'<b>{r["구분"]}</b> · {f["rule_id"]} · {f["scope"]} {f["period_end"]}<br>{headline(f)}'
+                     f'<br><span style="color:#555">확인할 것: {todo(f)}</span></li>')
+    if len(rows) > 8:
+        lines.append(f"…외 {len(rows) - 8}건")
+    lines += ["", f"자세히 보기: {link}"]
+    html = (f"<p><b>{subj}</b><br>접수번호 {f0['rcept_no']} · 규칙 {res['catalog_version']}</p><ul style='padding:0'>"
+            + "".join(items) + "</ul>" + (f"<p>…외 {len(rows) - 8}건</p>" if len(rows) > 8 else "")
+            + f'<p><a href="{link}">결과 화면에서 자세히 보기</a></p>')
+    return Digest(report_id=saved.report_id, has_findings=bool(rows), subject=subj, text="\n".join(lines),
+                  html=html, ui_url=link)
+
+
+@app.get("/reports/{report_id}/digest", response_model=Digest, summary="메일에 붙일 요약 (n8n 용)",
+         responses={404: {"description": "없는 결과"}})
+def report_digest(report_id: str, store: StoreDep, jobs: JobsDep) -> Digest:
+    saved = store.get(report_id)
+    job = jobs.jobs.get(report_id)
+    if saved is None and job is not None and job.status in ("완료", "실패"):
+        saved = stored_from(job)          # 끝난 직후 파일 저장 전의 아주 짧은 틈 — 메모리의 결과로 만든다
+    if saved is None:
+        raise HTTPException(status_code=404, detail=f"결과 '{report_id}' 가 없습니다")
+    return make_digest(saved)

@@ -70,6 +70,17 @@ class JobQueue:
         self._q.put(job.job_id)
         return job, True
 
+    def wait(self, job_id: str, seconds: float) -> Job | None:
+        """끝날 때까지 최대 seconds 초 기다림 (n8n 이 '요청 → 결과'를 호출 두 번으로 끝내게) [6-1]."""
+        import time
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            job = self.jobs.get(job_id)
+            if job is None or job.status in ("완료", "실패"):
+                return job
+            time.sleep(0.5)
+        return self.jobs.get(job_id)
+
     def position(self, job_id: str) -> int:
         """대기 줄에서 몇 번째인가 (0 = 진행 중이거나 끝남)."""
         waiting = [j for j in self.jobs.values() if j.status == "대기"]

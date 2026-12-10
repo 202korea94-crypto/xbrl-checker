@@ -136,3 +136,26 @@ class TableOut(BaseModel):
     title: str
     trimmed: bool
     rows: list[TableRowOut]
+
+
+
+# ---- 6-1: n8n 자동화용 ----
+class NewFiling(BaseModel):
+    rcept_no: str
+    rcept_dt: str
+    corp_code: str
+    corp_name: str
+    stock_code: str
+    report_nm: str
+    fiscal_year: int | None = Field(description="보고서 이름의 (2025.12) 에서 읽은 사업연도")
+    corrected: bool = Field(description="[기재정정] 공시인가")
+
+
+class Digest(BaseModel):
+    """메일·메신저에 그대로 붙일 요약 — n8n 은 받아서 보내기만 한다 (판단·문장 만들기는 코드에서)."""
+    report_id: str
+    has_findings: bool
+    subject: str
+    text: str
+    html: str
+    ui_url: str

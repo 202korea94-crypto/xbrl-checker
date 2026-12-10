@@ -83,5 +83,11 @@
       입력값과 화면 표시(괄호 설정 반영)를 나란히 → 부호 오류가 '표시는 같고 입력만 다름'으로 바로 보임.
       `app/sources/presentation.py`, `GET /reports/{id}/findings/{n}/tables`
 
-## 6단계 이후 — 다시 잘게 쪼갬
+## 6단계 — 자동화 연결 (n8n)
+- [x] 6-1 n8n 연동 — 매일 새 사업보고서를 찾아 검사하고, 불일치가 있으면 요약 메일.
+      창구에 `GET /dart/annual-reports`(DART 키는 서버에만), `GET /jobs/{id}?wait=초`, `GET /reports/{id}/digest` 추가.
+      워크플로 `docs/n8n/xbrl_watch_workflow.json`, 안내 `docs/N8N.md`. 메일 링크 `?report=` 로 화면에서 바로 열림.
+      (함께 고침: 처음 보는 회사의 전년도 받기 실패 — `find_corp` 가 8자리 회사코드도 받게)
+
+## 7단계 이후 — 다시 잘게 쪼갬
 - 주석 ↔ 본문 대사, 감사보고서 ↔ XBRL 대사, AI 태깅 추천 + Python 검증, 화면

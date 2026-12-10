@@ -100,6 +100,15 @@ with st.sidebar:
 
 
 # ---------------- 가운데: 결과 ----------------
+# 메일의 '자세히 보기' 링크(?report=접수번호)로 들어오면 그 결과를 바로 연다 [6-1]
+linked = st.query_params.get("report")
+if linked and online and st.session_state.get("report", {}).get("report_id") != linked \
+        and st.session_state.get("_opened_link") != linked:
+    st.session_state["_opened_link"] = linked
+    try:
+        st.session_state["report"] = client.report(linked)
+    except ApiUnavailable as e:
+        st.warning(f"링크의 결과를 열 수 없습니다: {e}")
 rep = st.session_state.get("report")
 st.title("XBRL 태깅 검사")
 

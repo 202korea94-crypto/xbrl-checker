@@ -99,7 +99,7 @@ class DartClient:
 
     # 1) 회사 찾기
     def find_corp(self, query: str) -> Corp:
-        """회사명(정확히 일치) 또는 종목코드(6자리)로 회사를 찾는다.
+        """회사명(정확히 일치), 종목코드(6자리) 또는 DART 고유번호(8자리)로 회사를 찾는다.
         이름이 같은 회사가 여럿이면 상장사(종목코드 있음)를 우선하고, 그래도 여럿이면 에러 (잘못 고르지 않게)."""
         if self._corps is None:
             z = self._zip_or_error(self._get("corpCode.xml"), "corpCode.xml")
@@ -109,7 +109,14 @@ class DartClient:
                            for e in root.iter("list")]
         corps = self._corps
         q = query.strip()
-        hits = [c for c in corps if c.stock_code == q] if q.isdigit() else [c for c in corps if c.corp_name == q]
+        # 고유번호(8자리)도 받는다 — 전년도 공시를 받을 때 파이프라인이 고유번호로 부름 (6-1 에서 발견: 종목코드만 받아
+        # 처음 보는 회사의 전년도 공시를 못 받고 '전년도 없이 검사'로 넘어가던 문제)
+        if q.isdigit() and len(q) == 8:
+            hits = [c for c in corps if c.corp_code == q]
+        elif q.isdigit():
+            hits = [c for c in corps if c.stock_code == q]
+        else:
+            hits = [c for c in corps if c.corp_name == q]
         if len(hits) > 1:
             hits = [c for c in hits if c.stock_code] or hits
         if not hits:
@@ -133,6 +140,25 @@ class DartClient:
         if not hits:
             raise DartError("013", f"{corp.corp_name} {fiscal_year} 사업연도 사업보고서를 찾지 못했습니다")
         return max(hits, key=lambda f: (f.rcept_dt, f.rcept_no))
+
+    # 2-c) 기간 안에 새로 나온 사업보고서 전체 (n8n 감시용) [6-1]
+    def list_annual_reports_between(self, bgn_de: str, end_de: str, max_pages: int = 20) -> list[dict]:
+        """bgn_de~end_de(YYYYMMDD) 에 접수된 사업보고서(정정 포함, 첨부정정 제외). 회사를 정하지 않으면 DART 는
+        3개월 이내 기간만 받는다. 결과가 없으면(013) 빈 목록."""
+        out, page = [], 1
+        while page <= max_pages:
+            body = self._get("list.json", bgn_de=bgn_de, end_de=end_de, pblntf_ty="A", pblntf_detail_ty="A001",
+                             page_no=str(page), page_count="100").json()
+            if body.get("status") == "013":
+                break
+            if body.get("status") != "000":
+                raise DartError(body.get("status", "900"), body.get("message", ""))
+            out += [d for d in body.get("list", []) if "사업보고서" in d.get("report_nm", "")
+                    and "첨부" not in d.get("report_nm", "")]
+            if page >= int(body.get("total_page", 1)):
+                break
+            page += 1
+        return out
 
     # 2-b) 같은 사업보고서의 모든 버전 (원본 + 정정본들) [3-1b]
     def list_annual_versions(self, corp: Corp, fiscal_year: int) -> list[Filing]:
