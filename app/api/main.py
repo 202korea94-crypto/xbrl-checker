@@ -10,7 +10,9 @@ app/api/main.py — FastAPI 앱 [⑤ 창구 층, 4-1]
   GET  /rules            규칙 목록 (한 줄씩) (4-1)
   GET  /rules/{id}       규칙 하나의 전체 내용 (설명, 대상 계정 전부) (4-1)
   POST /validate         검사 요청 → 접수번호 (바로 돌려줌, 실제 일은 줄에서 하나씩) (4-2)
-  GET  /jobs/{job_id}    상태와 결과 (4-2)
+  GET  /jobs/{job_id}    상태와 결과 (4-2) — 서버를 다시 켠 뒤에도 끝난 작업은 저장 파일에서 찾아 줌 (4-3)
+  GET  /reports          저장된 검사 결과 목록 (회사·연도로 거르기) (4-3)
+  GET  /reports/{id}     저장된 검사 결과 하나 (4-3)
 
 설계 메모
   - 규칙 목록은 서버가 켜질 때 한 번 읽는다(get_catalog 를 캐시). 매 요청마다 YAML·CSV 를 읽을 필요가 없다.
@@ -24,12 +26,13 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, Query, status
 
 from app.api.jobs import Job, JobQueue
 from app.api.schemas import (EvidenceOut, FilingOut, FindingOut, Health, JobAccepted, JobOut, RuleDetail, RuleList,
                              RuleSummary, ValidateRequest, ValidationResult)
 from app.engine.results import CheckResult, Report
+from app.api.store import ReportStore, ReportSummary, StoredReport
 from app.service.pipeline import Pipeline
 from app.engine.checks import ENGINE_VERSION
 from app.rules.loader import Catalog, load_catalog
@@ -80,14 +83,26 @@ def get_rule(rule_id: str, catalog: CatalogDep) -> RuleDetail:
 
 # ---- 4-2: 검사 요청 ----
 @lru_cache
+def get_store() -> ReportStore:
+    return ReportStore()
+
+
+def stored_from(job: Job) -> StoredReport:
+    return StoredReport(report_id=job.job_id, status=job.status, corp=job.query, year=job.year,
+                        with_prior=job.with_prior, created_at=job.created_at, finished_at=job.finished_at,
+                        error=job.error, notes=job.notes, result=to_result(job.report) if job.report else None)
+
+
+@lru_cache
 def get_jobs() -> JobQueue:
-    """서버에 일꾼 줄은 하나만. 처음 쓰일 때 만들고 일꾼을 켠다."""
-    jobs = JobQueue(Pipeline(get_catalog()))
+    """서버에 일꾼 줄은 하나만. 처음 쓰일 때 만들고 일꾼을 켠다. 끝난 작업은 파일로 저장."""
+    jobs = JobQueue(Pipeline(get_catalog()), on_done=lambda job: get_store().save(stored_from(job)))
     jobs.start()
     return jobs
 
 
 JobsDep = Annotated[JobQueue, Depends(get_jobs)]
+StoreDep = Annotated[ReportStore, Depends(get_store)]
 SEVERITY_ORDER = {"오류": 0, "경고": 1, "참고": 2}
 
 
@@ -130,9 +145,29 @@ def validate(req: ValidateRequest, jobs: JobsDep) -> JobAccepted:
 
 
 @app.get("/jobs/{job_id}", response_model=JobOut, summary="검사 상태와 결과",
-         responses={404: {"description": "없는 접수번호 (서버를 다시 켜면 사라짐 — 4-3 에서 파일로 저장)"}})
-def get_job(job_id: str, jobs: JobsDep) -> JobOut:
+         responses={404: {"description": "없는 접수번호"}})
+def get_job(job_id: str, jobs: JobsDep, store: StoreDep) -> JobOut:
     job = jobs.jobs.get(job_id)
-    if job is None:
+    if job is not None:
+        return _job_out(job, jobs)
+    saved = store.get(job_id)                    # 서버를 다시 켰어도 끝난 작업은 파일에 있다
+    if saved is None:
         raise HTTPException(status_code=404, detail=f"접수번호 '{job_id}' 가 없습니다")
-    return _job_out(job, jobs)
+    return JobOut(job_id=saved.report_id, status=saved.status, step="", queued_position=0, corp=saved.corp,
+                  year=saved.year, created_at=saved.created_at, finished_at=saved.finished_at, error=saved.error,
+                  notes=saved.notes, result=saved.result)
+
+
+@app.get("/reports", response_model=list[ReportSummary], summary="저장된 검사 결과 목록 (최근 것부터)")
+def list_reports(store: StoreDep, corp: str | None = Query(None, description="종목코드·고유번호·회사명"),
+                 year: int | None = None, limit: int = Query(50, ge=1, le=500)) -> list[ReportSummary]:
+    return store.list(corp=corp, year=year, limit=limit)
+
+
+@app.get("/reports/{report_id}", response_model=StoredReport, summary="저장된 검사 결과 하나",
+         responses={404: {"description": "없는 결과"}})
+def get_report(report_id: str, store: StoreDep) -> StoredReport:
+    saved = store.get(report_id)
+    if saved is None:
+        raise HTTPException(status_code=404, detail=f"결과 '{report_id}' 가 없습니다")
+    return saved

@@ -9,7 +9,7 @@ app/api/jobs.py — 검사 요청을 줄에 세워 하나씩 처리한다 [⑤ �
   - 일꾼이 하나뿐이라 Arelle 이 동시에 여러 개 돌지 않는다 (PC 부담·세션 제약 해결).
   - 같은 회사·연도를 이미 기다리거나 처리 중이면 새로 줄 세우지 않고 그 접수번호를 돌려준다 (중복 방지).
 
-결과는 아직 메모리에만 있다 — 서버를 끄면 사라짐. 파일로 남기는 건 4-3.
+끝난 작업은 on_done 으로 넘겨 파일로 남긴다(4-3, app/api/store.py). 대기·진행 상태는 메모리에만 있다.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ import queue
 import threading
 import uuid
 from datetime import datetime
+from collections.abc import Callable
 from typing import Literal
 
 from pydantic import BaseModel
@@ -44,8 +45,9 @@ class Job(BaseModel):
 
 
 class JobQueue:
-    def __init__(self, pipeline: Pipeline):
+    def __init__(self, pipeline: Pipeline, on_done: Callable[[Job], None] | None = None):
         self.pipeline = pipeline
+        self.on_done = on_done              # 끝난 작업(완료·실패)을 넘겨받는 곳 — 파일 저장 (4-3)
         self.jobs: dict[str, Job] = {}
         self._q: queue.Queue[str] = queue.Queue()
         self._lock = threading.Lock()
@@ -89,4 +91,9 @@ class JobQueue:
                 job.error, job.status = f"예상하지 못한 오류: {type(e).__name__}: {e}", "실패"
             finally:
                 job.finished_at = datetime.now().isoformat(timespec="seconds")
+                if self.on_done:
+                    try:
+                        self.on_done(job)
+                    except Exception as e:           # 저장이 실패해도 결과는 메모리에 남고 일꾼은 계속 일한다
+                        job.notes.append(f"결과 파일 저장 실패: {type(e).__name__}: {e}")
                 self._q.task_done()

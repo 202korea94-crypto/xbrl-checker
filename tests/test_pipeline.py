@@ -8,7 +8,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.jobs import JobQueue
-from app.api.main import app, get_jobs
+from app.api.main import app, get_jobs, get_store
+from app.api.store import ReportStore
 from app.models import FactSet, FilingRef
 from app.service.pipeline import Pipeline, PipelineError
 from app.sources import fact_store
@@ -109,6 +110,7 @@ def test_validate_endpoint_end_to_end(dirs):
     jobs = JobQueue(Pipeline(catalog(X01, X09), raw_dir=raw, facts_dir=facts))
     jobs.start()
     app.dependency_overrides[get_jobs] = lambda: jobs
+    app.dependency_overrides[get_store] = lambda: ReportStore(raw / "reports")   # 진짜 output/ 에 안 쓰게
     try:
         client = TestClient(app)
         acc = client.post("/validate", json={"corp": "999999", "year": 2025})

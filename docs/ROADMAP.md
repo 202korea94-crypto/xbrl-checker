@@ -72,7 +72,9 @@
 - [x] 4-2 `POST /validate` → 접수번호, `GET /jobs/{id}` → 상태·결과
       `app/service/pipeline.py`: 받기(이미 받았으면 재사용) → 읽기(이미 읽었으면 재사용, 아니면 Arelle 을 별도 프로세스로) → 검사
       `app/api/jobs.py`: 일꾼 하나가 줄에서 하나씩 처리 (Arelle 동시 실행 방지), 같은 요청 중복 방지
-- [ ] 4-3 `/reports/{id}` 와 결과 저장
+- [x] 4-3 결과 저장 `output/reports/{id}.json` + `GET /reports`(목록·거르기), `GET /reports/{id}`
+      서버를 다시 켜도 `/jobs/{id}` 가 저장 파일에서 찾아 줌. 실패도 이유와 함께 저장. id 모양 검사로 경로 장난 차단
+      → 4단계 완료. 다음 후보: 결과 화면(검토자용), n8n 연결(DART 새 공시 → 검사 → 메일)
 
 ## 5단계 이후 — 4단계를 마친 뒤 다시 잘게 쪼갬
 - 주석 ↔ 본문 대사, 감사보고서 ↔ XBRL 대사, AI 태깅 추천 + Python 검증, 화면
