@@ -1,0 +1,101 @@
+"""
+scripts/fetch_versions.py — 정정된 사업보고서의 '모든 버전'(원본 + 정정본) XBRL 을 받는다 [3-1b, 사용자 PC에서 실행]
+
+사용:
+  python -m scripts.fetch_versions 375500 006360 --year 2025      # 종목코드(추천) 또는 정확한 회사명
+  python -m scripts.fetch_versions --preset            # 정정사유에 'XBRL 오류'가 확인된 회사 묶음 (아래 PRESET)
+
+왜?
+  정정본에서 고쳐진 칸 = "실제로 틀렸던 칸"(진짜 정답). 원본에 체커를 돌려 그 칸을 미리 잡았는지 재면
+  우리가 심은 오류(3-1)가 아닌 '현실의 오류'에 대한 탐지율이 나온다.
+
+저장: data/raw/versions/{corp_code}_{year}_{rcept_no}.zip (+ .json 기록: 몇 번째 버전인지, 보고서 이름)
+  - data/raw/ 바로 아래가 아니라 versions/ 에 둔다 → 일반 검사(check·inject)가 같은 해 공시 여러 개를 섞지 않게
+  - XBRL 이 없는 버전(정정 때 XBRL 을 다시 내지 않은 경우 등)은 기록만 하고 넘어간다
+  - 이미 받은 버전은 다시 받지 않는다 (하루 호출 한도)
+"""
+
+import argparse
+import hashlib
+import json
+import sys
+from datetime import datetime
+
+from app.settings import get_settings
+from app.sources.dart_client import DartClient, DartError
+
+# 다른 대화의 정정사유 분석(2026-12-09)에서 'XBRL 태깅 오류' 또는 '단위·통화 오류'로 정정한 것이 확인된 회사 중 일부.
+# 재무제표 자체를 재작성한 회사(삼성에피스홀딩스·부방·디와이디)는 제외 — 그건 태깅 오류가 아님.
+# DART 의 회사명 표기가 영문/한글로 갈릴 수 있어(예: DL이앤씨) 종목코드로 지정한다.
+PRESET = ["375500",   # DL이앤씨   — 2차 정정 "XBRL 상의 단순 오기 정정", 300칸
+          "006360",   # GS건설     — XBRL 태깅 오류
+          "005420",   # 코스모화학 — XBRL 태깅 오류 + 단위·통화 오류
+          "237690",   # 에스티팜   — 단위·통화 오류
+          "365340"]   # 성일하이텍 — 단위·통화 오류
+
+
+def fetch_versions(query: str, year: int, client: DartClient, out_dir) -> list[dict]:
+    corp = client.find_corp(query)
+    versions = client.list_annual_versions(corp, year)
+    rows = []
+    for i, filing in enumerate(versions):
+        stem = f"{corp.corp_code}_{year}_{filing.rcept_no}"
+        zip_path, meta_path = out_dir / f"{stem}.zip", out_dir / f"{stem}.json"
+        row = {"corp": corp.model_dump(), "fiscal_year": year, "version": i, "versions_total": len(versions),
+               "filing": filing.model_dump(), "zip_file": zip_path.name}
+        if meta_path.exists():
+            rows.append(json.loads(meta_path.read_text(encoding="utf-8")) | {"skipped": True})
+            continue
+        try:
+            content = client.download_xbrl(filing)
+        except DartError as e:
+            row |= {"xbrl": False, "note": str(e)}
+        else:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            zip_path.write_bytes(content)
+            row |= {"xbrl": True, "sha256": hashlib.sha256(content).hexdigest(), "bytes": len(content)}
+        row |= {"fetched_at": datetime.now().isoformat(timespec="seconds"), "source": "Open DART fnlttXbrl.xml"}
+        out_dir.mkdir(parents=True, exist_ok=True)
+        meta_path.write_text(json.dumps(row, ensure_ascii=False, indent=2), encoding="utf-8")
+        rows.append(row | {"skipped": False})
+    return rows
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description="정정된 사업보고서의 모든 버전 XBRL 받기")
+    p.add_argument("queries", nargs="*", help="회사명(정확히) 또는 종목코드")
+    p.add_argument("--year", type=int, default=2025)
+    p.add_argument("--preset", action="store_true", help=f"미리 정한 회사 묶음: {', '.join(PRESET)}")
+    args = p.parse_args(argv)
+    queries = args.queries + (PRESET if args.preset else [])
+    if not queries:
+        p.print_help()
+        return 1
+    settings = get_settings()
+    try:
+        client = DartClient(settings.dart_api_key)
+    except ValueError as e:
+        print(f"[실패] {e}")
+        return 1
+    out_dir = settings.raw_dir / "versions"
+    for q in queries:
+        try:
+            rows = fetch_versions(q, args.year, client, out_dir)
+        except DartError as e:
+            print(f"[실패] {q}: {e}")
+            continue
+        if not rows:
+            print(f"[없음] {q}: {args.year} 사업보고서를 찾지 못함")
+            continue
+        print(f"== {rows[0]['corp']['corp_name']} {args.year}: 버전 {len(rows)}개")
+        for r in rows:
+            mark = "이미 있음" if r["skipped"] else ("받음" if r.get("xbrl") else "XBRL 없음")
+            print(f"   v{r['version']} {r['filing']['rcept_dt']} {r['filing']['report_nm']:28} [{mark}]")
+        if sum(1 for r in rows if r.get("xbrl")) < 2:
+            print("   ⚠ XBRL 이 있는 버전이 2개 미만 → 비교 불가")
+    print("\n다음: python -m scripts.build_facts --versions  →  python -m scripts.diff_versions")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

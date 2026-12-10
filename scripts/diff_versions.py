@@ -1,0 +1,113 @@
+"""
+scripts/diff_versions.py — 실제 정정공시로 체커 성능 재기 [3-1b]
+
+사용:
+  python -m scripts.diff_versions            # data/facts/versions/ 의 회사 전부
+  python -m scripts.diff_versions --list     # 바뀐 칸 목록도 회사별로 20개씩 출력
+
+회사마다
+  1. 첫 버전(원본)과 마지막 버전(최종 정정본)의 숫자 칸 비교 → 실제로 고쳐진 칸 = 정답지
+  2. 원본에 체커(X01~X06)를 돌림 → 고쳐진 칸이 '불일치'의 근거로 잡혔나 (탐지) / '판단 불가' 근거였나 (신호)
+  3. 정정본에도 체커를 돌림 → 원본의 불일치가 정정 후 사라졌나 (체커가 맞게 짚었다는 또 다른 증거)
+
+X05(전기 연속성)는 쓰지 않음 — 전년도 공시를 받지 않았으므로. 원본·정정본 모두 같은 조건으로 잼.
+결과: 화면 표 + output/corrections_eval.json
+"""
+
+import json
+import sys
+from collections import Counter
+
+from app.engine.checks import run
+from app.evaluation.diff import diff
+from app.rules.loader import load_catalog
+from app.settings import ROOT
+from app.sources import fact_store
+
+VERSIONS_DIR = ROOT / "data" / "facts" / "versions"
+OUTPUT_DIR = ROOT / "output"
+KINDS = ("부호", "단위", "소액", "금액", "decimals", "재태깅", "삭제", "추가", "기타")
+
+
+def _ids(report, status):
+    return {(e.context_id, e.concept) for r in report.results if r.status == status for e in r.evidence}
+
+
+def main(argv=None) -> int:
+    args = argv if argv is not None else sys.argv[1:]
+    files = sorted(VERSIONS_DIR.glob("*.facts.json"))
+    if not files:
+        print("data/facts/versions/ 가 비어 있습니다. 먼저 scripts.fetch_versions → scripts.build_facts --versions")
+        return 1
+    by_corp: dict[str, list] = {}
+    for p in files:
+        fs = fact_store.load(p).factset
+        by_corp.setdefault(fs.filing.corp_code, []).append(fs)
+    catalog = load_catalog()
+
+    total = Counter()
+    saved = []
+    print(f"== 실제 정정공시로 측정 · 규칙 {catalog.version} (X05 제외)")
+    print(f"   {'회사':12} {'바뀐 칸':>6} {'본문':>5} {'범위 안':>6} {'탐지':>5} {'신호':>5} "
+          f"{'원본 불일치':>10} {'정정 후 사라짐':>12}")
+    for corp, versions in by_corp.items():
+        versions.sort(key=lambda fs: fs.filing.rcept_no)
+        if len(versions) < 2:
+            print(f"   {versions[0].filing.corp_name:12} 버전 1개 — 비교 불가")
+            continue
+        orig, last = versions[0], versions[-1]
+        changes = diff(orig, last)
+        rep_o, rep_c = run(catalog, orig), run(catalog, last)
+        found, unknown, used = _ids(rep_o, "불일치"), _ids(rep_o, "판단 불가"), {
+            (e.context_id, e.concept) for r in rep_o.results for e in r.evidence}
+
+        rows = []
+        for c in changes:
+            k = (c.context_id, c.concept)
+            verdict = ("탐지" if k in found else "신호" if k in unknown else
+                       "놓침(범위 안)" if k in used else "범위 밖" if c.context_id else "추가(원본에 칸 없음)")
+            rows.append({"change": c.model_dump(mode="json"), "verdict": verdict})
+        keyf = lambda r: (r.rule_id, r.equation, r.scope, r.period_end)
+        fixed = [r for r in rep_o.findings if keyf(r) not in {keyf(x) for x in rep_c.findings}]
+        v = Counter(r["verdict"] for r in rows)
+        name = orig.filing.corp_name
+        print(f"   {name:12} {len(changes):6} {sum(c.body for c in changes):5} "
+              f"{v['탐지'] + v['신호'] + v['놓침(범위 안)']:6} {v['탐지']:5} {v['신호']:5} "
+              f"{len(rep_o.findings):10} {len(fixed):12}")
+        total.update({"바뀐 칸": len(changes), "탐지": v["탐지"], "신호": v["신호"], "범위 안": v['탐지'] + v['신호'] + v['놓침(범위 안)'],
+                      "원본 불일치": len(rep_o.findings), "사라짐": len(fixed)})
+        total.update(Counter(f"종류:{c.kind}" for c in changes))
+        for r in rep_o.findings:
+            print(f"      ❌ 원본 {r.rule_id} {r.scope} {r.period_end} {r.equation} — "
+                  f"{'차이 ' + format(r.difference, ',') if r.difference is not None else '값 ' + format(r.actual, ',')}"
+                  f" {'→ 정정 후 사라짐 ✅' if r in fixed else '→ 정정 후에도 남음'}")
+        if "--list" in args:
+            # 같은 계정·같은 종류끼리 묶어 많은 순으로 (칸 하나씩 나열하면 한 유형이 화면을 다 차지함)
+            num = lambda v: "-" if v is None else f"{v:,}"
+            groups: dict[tuple, list] = {}
+            for c in changes:
+                groups.setdefault((c.kind, c.body, c.label or c.concept, c.unit), []).append(c)
+            for (kind, body, label, unit), cs in sorted(groups.items(), key=lambda kv: -len(kv[1]))[:15]:
+                c = cs[0]
+                dec = f", decimals {c.decimals_before}→{c.decimals_after}" if c.decimals_before != c.decimals_after else ""
+                print(f"      {len(cs):4}칸 [{kind}] {label[:30]} ({'본문' if body else '주석'}, {unit}) "
+                      f"예: {num(c.before)} → {num(c.after)}{dec}")
+        saved.append({"corp": name, "original": orig.filing.model_dump(mode="json"),
+                      "corrected": last.filing.model_dump(mode="json"), "versions": len(versions),
+                      "changes": rows, "original_findings": [r.model_dump(mode="json") for r in rep_o.findings],
+                      "fixed_findings": len(fixed)})
+
+    kinds = Counter({k.split(":")[1]: n for k, n in total.items() if k.startswith("종류:")})
+    print(f"\n   합계: 바뀐 칸 {total['바뀐 칸']:,} · 그중 규칙 범위 안 {total['범위 안']} · 탐지 {total['탐지']} · 신호 {total['신호']}")
+    print(f"   원본 불일치 {total['원본 불일치']}건 중 정정 후 사라짐 {total['사라짐']}건")
+    print("   바뀐 칸 종류: " + ", ".join(f"{k} {kinds[k]}" for k in KINDS if kinds[k]))
+    OUTPUT_DIR.mkdir(exist_ok=True)
+    out = OUTPUT_DIR / "corrections_eval.json"
+    out.write_text(json.dumps({"catalog_version": catalog.version, "companies": saved}, ensure_ascii=False, indent=1),
+                   encoding="utf-8")
+    print(f"   정답지·판정 저장: output/{out.name}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

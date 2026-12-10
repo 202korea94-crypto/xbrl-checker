@@ -128,3 +128,9 @@ def test_default_fiscal_year():
     from datetime import date
     assert default_fiscal_year(date(2026, 12, 1)) == 2025
     assert default_fiscal_year(date(2026, 2, 1)) == 2024        # 3월 제출 전이면 재작년
+
+
+def test_list_annual_versions_keeps_original_and_corrections_in_order():
+    c = fake_dart()
+    vs = c.list_annual_versions(c.find_corp("005930"), 2025)
+    assert [v.rcept_no for v in vs] == ["20260310000001", "20260402000009"]   # 원본 → 정정, 2024 는 제외

@@ -131,6 +131,20 @@ class DartClient:
             raise DartError("013", f"{corp.corp_name} {fiscal_year} 사업연도 사업보고서를 찾지 못했습니다")
         return max(hits, key=lambda f: (f.rcept_dt, f.rcept_no))
 
+    # 2-b) 같은 사업보고서의 모든 버전 (원본 + 정정본들) [3-1b]
+    def list_annual_versions(self, corp: Corp, fiscal_year: int) -> list[Filing]:
+        """원본과 정정본을 제출 순서대로. last_reprt_at=N 이면 정정 전 원본도 목록에 남는다.
+        [첨부정정]은 첨부서류(감사보고서 등)만 바꾼 것이라 제외한다."""
+        body = self._get("list.json", corp_code=corp.corp_code,
+                         bgn_de=f"{fiscal_year + 1}0101", end_de=f"{fiscal_year + 1}1231",
+                         pblntf_ty="A", pblntf_detail_ty="A001", last_reprt_at="N", page_count="100").json()
+        if body.get("status") != "000":
+            raise DartError(body.get("status", "900"), body.get("message", ""))
+        hits = [Filing(**{k: d.get(k, "") for k in Filing.model_fields}) for d in body.get("list", [])
+                if "사업보고서" in d.get("report_nm", "") and f"({fiscal_year}.12)" in d.get("report_nm", "")
+                and "첨부" not in d.get("report_nm", "")]
+        return sorted(hits, key=lambda f: (f.rcept_dt, f.rcept_no))
+
     # 3) XBRL 원본 받기
     def download_xbrl(self, filing: Filing, reprt_code: str = ANNUAL_REPORT_CODE) -> bytes:
         """XBRL zip 원본(바이트). 내용이 XBRL 묶음인지(.xbrl 파일이 있는지)까지 확인한다."""
