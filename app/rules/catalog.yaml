@@ -1,7 +1,7 @@
 # 검증 규칙 목록 — 코드가 아니라 데이터로 관리한다 (추가·수정은 이 파일만, 형식은 app/rules/schema.py)
 #
 # 버전: 규칙을 바꾸면 올린다. 검증 결과마다 이 버전이 기록된다 (어떤 규칙으로 검사했는지 재수행 기록).
-version: "2026.12-1"
+version: "2026.12-2"
 
 rules:
   - id: X01
@@ -109,3 +109,43 @@ rules:
       - ifrs-full:PropertyPlantAndEquipment
       - ifrs-full:Revenue
       - ifrs-full:CostOfSales
+
+  # ---- 3-1c: 실제 정정공시(E3)·오류 심기(E2) 결과로 추가한 규칙 ----
+  - id: X07
+    name: 금액 규모 이상
+    kind: magnitude
+    severity: 경고
+    factor: 10
+    description: >
+      원화 금액이 그 회사 자산총계의 10배를 넘으면 단위 실수(원·천 원·백만 원 혼동)나 외화 금액을 원화로 표시한 것을 의심한다.
+      주석을 포함한 모든 원화 칸에 적용. 근거: E3 시제품에서 경보 8건 중 6건이 실제로 정정된 칸, 삼성전자 2025 오탐 0
+      (GS건설 보증액 51,000,000,000 → 51,000 / 에스티팜 약정 금액 1,000조 → 10억).
+
+  - id: X08
+    name: 지분율 범위
+    kind: range
+    severity: 오류
+    min_value: 0
+    max_value: 1
+    description: >
+      소유지분율·의결권 비율은 XBRL 에서 0~1 의 비율로 쓴다 (52% = 0.52). 1을 넘으면 퍼센트 숫자를 그대로 넣은 것.
+      이름에 Ratio·Rate 가 들어간 계정 전체로 넓히면 배당률·환율·부채비율(정상적으로 1 초과)이 걸려 오탐이 많아(E3) 계정을 명시한다.
+      근거: GS건설 종속기업 지분율 55칸 52.0000 → 0.52 정정.
+    concepts:
+      - ifrs-full:ProportionOfOwnershipInterestInSubsidiary
+      - ifrs-full:ProportionOfOwnershipInterestInAssociate
+      - ifrs-full:ProportionOfOwnershipInterestInJointVenture
+      - ifrs-full:ProportionOfOwnershipInterestInJointOperation
+      - ifrs-full:ProportionOfOwnershipInterestsHeldByNoncontrollingInterests
+      - ifrs-full:ProportionOfVotingRightsHeldInSubsidiary
+      - ifrs-full:ProportionOfVotingRightsHeldInAssociate
+      - ifrs-full:ProportionOfVotingRightsHeldInJointVenture
+
+  - id: X09
+    name: 본문 전 계정 연속성
+    kind: continuity
+    severity: 참고
+    all_body: true
+    description: >
+      X05 를 재무제표 본문의 모든 계정으로 넓힌 것. 행끼리 값이 뒤바뀌어도 총계는 그대로라 X01·X02 로는 못 잡는데(E2 행바꿈, E3 DL이앤씨),
+      전년도 공시의 같은 열과 비교하면 드러난다. 계정 재분류·재작성으로 정상적인 차이가 날 수 있어 '참고'로 둔다.

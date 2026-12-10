@@ -54,7 +54,8 @@ def judge(m: Mutation, baseline: Report, mutated: Report, in_scope: bool,
         elif r.status == "판단 불가" and "판단 불가" not in old:
             new_unknown.append(r)
     # 결과가 아예 사라진 경우(예: 합계 칸이 없어져 식 자체를 안 돌림)도 신호로 본다 — 사람이 '검사 수가 줄었다'를 볼 수 있음
-    gone = [k for k in before if k not in {_key(r) for r in mutated.results}]
+    now = {_key(r) for r in mutated.results}           # 한 번만 만든다 (안에 넣으면 결과 수² 만큼 느려짐)
+    gone = [k for k in before if k not in now]
 
     hits = [r for r in new_findings if any((e.context_id, e.concept) in targets for e in r.evidence)]
     if hits:

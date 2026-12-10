@@ -6,6 +6,9 @@ app/rules/schema.py — 규칙 목록(catalog.yaml)의 모양 [③ 검사 층, 2
                 예) 자산 = 부채 + 자본 / 기말현금(현금흐름표) = 현금및현금성자산(재무상태표)
   sign        : 이 계정들은 음수가 될 수 없다. X06
   continuity  : 올해 공시의 '전기' 숫자 = 작년 공시의 '당기' 숫자. X05 (공시 2개 필요 → 2-5 에서 엔진 구현)
+                all_body: true 면 계정 목록 대신 '본문 숫자 전 계정' (X09, 3-1c)
+  magnitude   : 원화 금액이 자산총계의 factor 배를 넘으면 이상 (단위 실수 탐지). X07 [3-1c]
+  range       : 이 계정들은 min_value~max_value 안에 있어야 한다 (예: 지분율 0~1). X08 [3-1c]
 
 항(Term) 하나 = 숫자 하나를 찾는 조건
   concept : 계정 (접두어:이름)
@@ -19,6 +22,7 @@ YAML 에서는 짧게도 쓸 수 있다: "ifrs-full:Liabilities" (가중치 +1),
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -103,11 +107,15 @@ class Rule(BaseModel):
 
     id: str
     name: str
-    kind: Literal["equation", "sign", "continuity"]
+    kind: Literal["equation", "sign", "continuity", "magnitude", "range"]
     severity: Literal["오류", "경고", "참고"]
     description: str
     equations: list[Equation] = Field(default_factory=list)     # equation 용
-    concepts: list[str] = Field(default_factory=list)           # sign·continuity 용
+    concepts: list[str] = Field(default_factory=list)           # sign·continuity·range 용
+    all_body: bool = False                                      # continuity: 본문 전 계정 (X09)
+    factor: Decimal | None = None                               # magnitude: 자산총계의 몇 배부터 이상
+    min_value: Decimal | None = None                            # range
+    max_value: Decimal | None = None                            # range
     scopes: list[Scope] = Field(default_factory=lambda: ["연결", "별도"], min_length=1)
 
     @field_validator("id")
@@ -127,8 +135,14 @@ class Rule(BaseModel):
         """종류에 맞는 칸이 채워졌는지 — 'equation 인데 식이 없음' 같은 목록 실수를 로딩 때 잡는다."""
         if self.kind == "equation" and (not self.equations or self.concepts):
             raise ValueError(f"{self.id}: equation 규칙은 equations 만 채워야 합니다")
-        if self.kind in ("sign", "continuity") and (not self.concepts or self.equations):
+        if self.kind in ("sign", "range") and (not self.concepts or self.equations):
             raise ValueError(f"{self.id}: {self.kind} 규칙은 concepts 만 채워야 합니다")
+        if self.kind == "continuity" and (self.equations or bool(self.concepts) == self.all_body):
+            raise ValueError(f"{self.id}: continuity 규칙은 concepts 또는 all_body: true 중 하나만")
+        if self.kind == "magnitude" and (self.factor is None or self.factor <= 0 or self.concepts or self.equations):
+            raise ValueError(f"{self.id}: magnitude 규칙은 factor(양수)만 채워야 합니다")
+        if self.kind == "range" and (self.min_value is None or self.max_value is None or self.min_value > self.max_value):
+            raise ValueError(f"{self.id}: range 규칙은 min_value ≤ max_value 가 필요합니다")
         return self
 
     def all_concepts(self) -> set[str]:

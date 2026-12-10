@@ -4,6 +4,7 @@ scripts/fetch_versions.py — 정정된 사업보고서의 '모든 버전'(원�
 사용:
   python -m scripts.fetch_versions 375500 006360 --year 2025      # 종목코드(추천) 또는 정확한 회사명
   python -m scripts.fetch_versions --preset            # 정정사유에 'XBRL 오류'가 확인된 회사 묶음 (아래 PRESET)
+  python -m scripts.fetch_versions --preset --with-prior   # + 전년도 사업보고서(최종본)도 data/raw/ 에 → X05·X09 용 [3-1c]
 
 왜?
   정정본에서 고쳐진 칸 = "실제로 틀렸던 칸"(진짜 정답). 원본에 체커를 돌려 그 칸을 미리 잡았는지 재면
@@ -23,6 +24,7 @@ from datetime import datetime
 
 from app.settings import get_settings
 from app.sources.dart_client import DartClient, DartError
+from scripts.fetch import fetch
 
 # 다른 대화의 정정사유 분석(2026-12-09)에서 'XBRL 태깅 오류' 또는 '단위·통화 오류'로 정정한 것이 확인된 회사 중 일부.
 # 재무제표 자체를 재작성한 회사(삼성에피스홀딩스·부방·디와이디)는 제외 — 그건 태깅 오류가 아님.
@@ -66,6 +68,7 @@ def main(argv=None) -> int:
     p.add_argument("queries", nargs="*", help="회사명(정확히) 또는 종목코드")
     p.add_argument("--year", type=int, default=2025)
     p.add_argument("--preset", action="store_true", help=f"미리 정한 회사 묶음: {', '.join(PRESET)}")
+    p.add_argument("--with-prior", action="store_true", help="전년도 사업보고서(최종 정정본)도 받기 — 연속성 규칙용")
     args = p.parse_args(argv)
     queries = args.queries + (PRESET if args.preset else [])
     if not queries:
@@ -93,7 +96,14 @@ def main(argv=None) -> int:
             print(f"   v{r['version']} {r['filing']['rcept_dt']} {r['filing']['report_nm']:28} [{mark}]")
         if sum(1 for r in rows if r.get("xbrl")) < 2:
             print("   ⚠ XBRL 이 있는 버전이 2개 미만 → 비교 불가")
-    print("\n다음: python -m scripts.build_facts --versions  →  python -m scripts.diff_versions")
+        if args.with_prior:
+            try:
+                meta = fetch(q, args.year - 1, client=client)
+                print(f"   전년도 {args.year - 1}: {meta['filing']['report_nm']} [{'이미 있음' if meta['skipped'] else '받음'}]")
+            except DartError as e:
+                print(f"   전년도 {args.year - 1}: [실패] {e}")
+    print("\n다음: python -m scripts.build_facts --versions"
+          + ("  →  python -m scripts.build_facts" if args.with_prior else "") + "  →  python -m scripts.diff_versions")
     return 0
 
 

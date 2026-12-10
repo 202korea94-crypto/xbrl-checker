@@ -10,7 +10,8 @@ scripts/diff_versions.py — 실제 정정공시로 체커 성능 재기 [3-1b]
   2. 원본에 체커(X01~X06)를 돌림 → 고쳐진 칸이 '불일치'의 근거로 잡혔나 (탐지) / '판단 불가' 근거였나 (신호)
   3. 정정본에도 체커를 돌림 → 원본의 불일치가 정정 후 사라졌나 (체커가 맞게 짚었다는 또 다른 증거)
 
-X05(전기 연속성)는 쓰지 않음 — 전년도 공시를 받지 않았으므로. 원본·정정본 모두 같은 조건으로 잼.
+전년도 공시가 data/facts/ 에 있으면(scripts.fetch {종목코드} --year 2024 → build_facts) X05·X09(연속성)도 쓴다.
+원본·정정본 모두 같은 전년도 공시와 비교 → 같은 조건으로 잼.
 결과: 화면 표 + output/corrections_eval.json
 """
 
@@ -44,10 +45,12 @@ def main(argv=None) -> int:
         fs = fact_store.load(p).factset
         by_corp.setdefault(fs.filing.corp_code, []).append(fs)
     catalog = load_catalog()
+    priors = {(fs.filing.corp_code, fs.filing.fiscal_year): fs
+              for fs in (fact_store.load(p).factset for p in sorted((ROOT / "data" / "facts").glob("*.facts.json")))}
 
     total = Counter()
     saved = []
-    print(f"== 실제 정정공시로 측정 · 규칙 {catalog.version} (X05 제외)")
+    print(f"== 실제 정정공시로 측정 · 규칙 {catalog.version}")
     print(f"   {'회사':12} {'바뀐 칸':>6} {'본문':>5} {'범위 안':>6} {'탐지':>5} {'신호':>5} "
           f"{'원본 불일치':>10} {'정정 후 사라짐':>12}")
     for corp, versions in by_corp.items():
@@ -57,7 +60,8 @@ def main(argv=None) -> int:
             continue
         orig, last = versions[0], versions[-1]
         changes = diff(orig, last)
-        rep_o, rep_c = run(catalog, orig), run(catalog, last)
+        prior = priors.get((orig.filing.corp_code, orig.filing.fiscal_year - 1))
+        rep_o, rep_c = run(catalog, orig, prior=prior), run(catalog, last, prior=prior)
         found, unknown, used = _ids(rep_o, "불일치"), _ids(rep_o, "판단 불가"), {
             (e.context_id, e.concept) for r in rep_o.results for e in r.evidence}
 
@@ -70,14 +74,21 @@ def main(argv=None) -> int:
         keyf = lambda r: (r.rule_id, r.equation, r.scope, r.period_end)
         fixed = [r for r in rep_o.findings if keyf(r) not in {keyf(x) for x in rep_c.findings}]
         v = Counter(r["verdict"] for r in rows)
-        name = orig.filing.corp_name
+        name = orig.filing.corp_name + ("" if prior else " *")
         print(f"   {name:12} {len(changes):6} {sum(c.body for c in changes):5} "
               f"{v['탐지'] + v['신호'] + v['놓침(범위 안)']:6} {v['탐지']:5} {v['신호']:5} "
               f"{len(rep_o.findings):10} {len(fixed):12}")
         total.update({"바뀐 칸": len(changes), "탐지": v["탐지"], "신호": v["신호"], "범위 안": v['탐지'] + v['신호'] + v['놓침(범위 안)'],
                       "원본 불일치": len(rep_o.findings), "사라짐": len(fixed)})
         total.update(Counter(f"종류:{c.kind}" for c in changes))
-        for r in rep_o.findings:
+        by_rule = Counter(r.rule_id for r in rep_o.findings)
+        caught_by = Counter(rid for r in rows if r["verdict"] == "탐지" for rid in
+                            {f.rule_id for f in rep_o.findings
+                             if any((e.context_id, e.concept) == (r["change"]["context_id"], r["change"]["concept"]) for e in f.evidence)})
+        if by_rule:
+            print("      규칙별 원본 불일치: " + ", ".join(f"{k} {v}" for k, v in sorted(by_rule.items()))
+                  + " / 그중 실제 고쳐진 칸을 짚은 규칙: " + (", ".join(f"{k} {v}칸" for k, v in sorted(caught_by.items())) or "없음"))
+        for r in rep_o.findings[:8]:
             print(f"      ❌ 원본 {r.rule_id} {r.scope} {r.period_end} {r.equation} — "
                   f"{'차이 ' + format(r.difference, ',') if r.difference is not None else '값 ' + format(r.actual, ',')}"
                   f" {'→ 정정 후 사라짐 ✅' if r in fixed else '→ 정정 후에도 남음'}")
@@ -98,6 +109,7 @@ def main(argv=None) -> int:
                       "fixed_findings": len(fixed)})
 
     kinds = Counter({k.split(":")[1]: n for k, n in total.items() if k.startswith("종류:")})
+    print("   (* 전년도 공시 없음 → X05·X09 실행 안 함)")
     print(f"\n   합계: 바뀐 칸 {total['바뀐 칸']:,} · 그중 규칙 범위 안 {total['범위 안']} · 탐지 {total['탐지']} · 신호 {total['신호']}")
     print(f"   원본 불일치 {total['원본 불일치']}건 중 정정 후 사라짐 {total['사라짐']}건")
     print("   바뀐 칸 종류: " + ", ".join(f"{k} {kinds[k]}" for k in KINDS if kinds[k]))

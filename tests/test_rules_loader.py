@@ -30,7 +30,7 @@ OK_RULE = """
 
 def test_real_catalog_loads():
     c = load_catalog()
-    assert [r.id for r in c.rules] == ["X01", "X02", "X03", "X04", "X05", "X06"]
+    assert [r.id for r in c.rules] == ["X01", "X02", "X03", "X04", "X05", "X06", "X07", "X08", "X09"]
     x04 = c.get("X04")
     assert x04.equations[2].parts[0].period == "prior"                  # 기초현금 = 전기말 현금
     x03 = c.get("X03")

@@ -10,6 +10,8 @@ equation 규칙 하나의 실행 순서
 
 continuity 규칙(X05, 2-5): 두 공시에 함께 있는 같은 기간·같은 scope 의 본문 숫자끼리 비교 (check_continuity)
 sign 규칙(X06, 2-6): 음수가 될 수 없는 계정의 본문 숫자가 음수인지 (check_sign)
+magnitude 규칙(X07, 3-1c): 원화 금액이 자산총계의 factor 배를 넘는지 (check_magnitude) — 주석 포함 모든 원화 칸
+range 규칙(X08, 3-1c): 지분율처럼 범위가 정해진 계정이 범위 밖인지 (check_range) — 주석 포함
 
 숫자 찾기 원칙
   - scope 가 같아야 한다 (연결 식엔 연결 숫자만 — 0-4 오탐의 교훈)
@@ -29,7 +31,7 @@ from app.models import Fact, FactSet
 from app.rules.loader import Catalog
 from app.rules.schema import Equation, Rule, Term
 
-ENGINE_VERSION = "0.1.0"
+ENGINE_VERSION = "0.2.0"
 
 
 def _prior_year_end(d: date) -> date:
@@ -96,15 +98,19 @@ def check_continuity(rule: Rule, current: FactSet, prior: FactSet) -> list[Check
     """X05: 두 공시에 함께 들어 있는 같은 기간 숫자가 같은지.
     예) 2025 공시의 2024년 말 자산 = 2024 공시의 2024년 말 자산 / 2023년 말끼리도 (겹치는 기간 전부)."""
     results = []
-    for concept in rule.concepts:
-        prior_by_key: dict[tuple, list[Fact]] = {}
-        for f in prior.facts:
-            if f.concept == concept and f.is_statement_body and f.scope in rule.scopes:
-                prior_by_key.setdefault(_body_key(f), []).append(f)
-        # 이번 공시에서 '전기 공시의 회계연도 말 이하'인 기간만 = 두 공시가 겹칠 수 있는 기간
-        overlap_end = date(prior.filing.fiscal_year, 12, 31)
-        mine = [f for f in current.facts if f.concept == concept and f.is_statement_body
-                and f.scope in rule.scopes and f.period.end <= overlap_end]
+    # 계정별로 한 번만 나눠 둔다 (X09 는 본문 전 계정이라, 계정마다 전체를 훑으면 느림)
+    overlap_end = date(prior.filing.fiscal_year, 12, 31)      # 두 공시가 겹칠 수 있는 기간의 끝
+    mine_by: dict[str, list[Fact]] = {}
+    for f in current.facts:
+        if f.is_statement_body and f.scope in rule.scopes and f.period.end <= overlap_end:
+            mine_by.setdefault(f.concept, []).append(f)
+    prior_by_key: dict[tuple, list[Fact]] = {}
+    for f in prior.facts:
+        if f.is_statement_body and f.scope in rule.scopes:
+            prior_by_key.setdefault(_body_key(f), []).append(f)
+    concepts = sorted(mine_by) if rule.all_body else rule.concepts
+    for concept in concepts:
+        mine = mine_by.get(concept, [])
         for f in sorted(mine, key=lambda x: (x.scope, x.period.end), reverse=True):
             base = dict(rule_id=rule.id, rule_name=rule.name, severity=rule.severity,
                         equation=f"{concept.split(':')[1]} ({current.filing.fiscal_year} 공시) = "
@@ -149,6 +155,42 @@ def check_sign(rule: Rule, facts: list[Fact]) -> list[CheckResult]:
     return results
 
 
+def check_magnitude(rule: Rule, facts: list[Fact]) -> list[CheckResult]:
+    """X07: 원화 금액이 자산총계(본문, 가장 큰 값)의 factor 배를 넘는 칸. 불일치만 결과로 남긴다
+    (원화 칸 수천 개마다 '일치'를 남기면 결과가 묻히므로). 자산총계가 없으면 run() 에서 '실행 안 함'."""
+    assets = [f for f in facts if f.concept == "ifrs-full:Assets" and f.is_statement_body and f.unit == "KRW"]
+    biggest = max(assets, key=lambda f: f.value)
+    limit = biggest.value * rule.factor
+    results = []
+    for f in facts:
+        if f.unit == "KRW" and f.scope in rule.scopes and abs(f.value) > limit:
+            results.append(CheckResult(
+                rule_id=rule.id, rule_name=rule.name, severity=rule.severity,
+                equation=f"|{f.name}| ≤ 자산총계 × {rule.factor}", scope=f.scope, period_end=f.period.end,
+                status="불일치", actual=f.value, expected=limit,
+                evidence=[_evidence("합계", Term(concept=f.concept), f), _evidence("구성요소", Term(concept=biggest.concept), biggest)],
+                reason=f"{f.label or f.concept} {f.value:,}원 = 자산총계의 {abs(f.value) / biggest.value:,.0f}배 — "
+                       f"백만·천 원 단위를 원 단위로 입력했거나 외화 금액을 원화로 표시했는지 확인"))
+    return results
+
+
+def check_range(rule: Rule, facts: list[Fact]) -> list[CheckResult]:
+    """X08: 범위가 정해진 계정(지분율 0~1 등)의 모든 칸 — 주석 포함, 조건(회사별 행) 상관없이."""
+    results = []
+    for concept in rule.concepts:
+        mine = [f for f in facts if f.concept == concept and f.scope in rule.scopes]
+        for f in sorted(mine, key=lambda x: (x.scope, x.period.end, x.context_id), reverse=True):
+            bad = not (rule.min_value <= f.value <= rule.max_value)
+            results.append(CheckResult(
+                rule_id=rule.id, rule_name=rule.name, severity=rule.severity,
+                equation=f"{rule.min_value} ≤ {concept.split(':')[1]} ≤ {rule.max_value} [{f.context_id}]",
+                scope=f.scope, period_end=f.period.end, status="불일치" if bad else "일치", actual=f.value,
+                evidence=[_evidence("합계", Term(concept=concept), f)],
+                reason=(f"{f.label or concept} {f.value} 이 범위 밖 — 퍼센트(52)를 비율(0.52)로 바꾸지 않고 입력했는지 확인"
+                        if bad else "")))
+    return results
+
+
 def run(catalog: Catalog, factset: FactSet, prior: FactSet | None = None) -> Report:
     """규칙 목록 전체를 공시 하나에 적용 (prior = 전년도 공시, X05 용).
     실행하지 못한 규칙은 '실행 안 함'으로 이유와 함께 기록 (조용히 빠지지 않게)."""
@@ -170,6 +212,13 @@ def run(catalog: Catalog, factset: FactSet, prior: FactSet | None = None) -> Rep
                 results.extend(check_continuity(rule, factset, prior))
         elif rule.kind == "sign":
             results.extend(check_sign(rule, factset.facts))
+        elif rule.kind == "magnitude":
+            if any(f.concept == "ifrs-full:Assets" and f.is_statement_body and f.unit == "KRW" for f in factset.facts):
+                results.extend(check_magnitude(rule, factset.facts))
+            else:
+                skipped[rule.id] = "본문 자산총계(원화)가 없어 기준을 정할 수 없음"
+        elif rule.kind == "range":
+            results.extend(check_range(rule, factset.facts))
         else:
             skipped[rule.id] = "미구현"
     return Report(filing=factset.filing, prior_filing=prior.filing if prior else None,

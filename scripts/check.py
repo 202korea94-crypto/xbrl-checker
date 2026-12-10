@@ -47,10 +47,16 @@ def main(argv=None) -> int:
         if prior is not None:
             print(f"  전기 공시(X05 용): {prior.filing.fiscal_year} (접수번호 {prior.filing.rcept_no})")
         print(f"  {'규칙':4} {'일치':>4} {'불일치':>6} {'판단 불가':>9}")
-        for rule_id, counts in report.summary().items():
-            print(f"  {rule_id:4} {counts.get('일치', 0):>4} {counts.get('불일치', 0):>6} {counts.get('판단 불가', 0):>9}")
-        for rule_id, why in report.skipped_rules.items():
-            print(f"  {rule_id:4} 실행 안 함 — {why}")
+        summary = report.summary()
+        for rule in catalog.rules:                  # 결과가 없는 규칙도 보여 준다 (조용히 빠지지 않게)
+            if rule.id in report.skipped_rules:
+                print(f"  {rule.id:4} 실행 안 함 — {report.skipped_rules[rule.id]}")
+            elif rule.id in summary:
+                counts = summary[rule.id]
+                print(f"  {rule.id:4} {counts.get('일치', 0):>4} {counts.get('불일치', 0):>6} {counts.get('판단 불가', 0):>9}")
+            else:
+                note = "불일치 없음 (불일치만 기록하는 규칙)" if rule.kind == "magnitude" else "해당 계정 없음"
+                print(f"  {rule.id:4}    -      -         -   {note}")
 
         shown = [r for r in report.results if "--all" in args or r.status != "일치"]
         if shown:

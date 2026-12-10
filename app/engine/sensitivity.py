@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from app.engine.checks import check_continuity, check_equation, check_sign
+from app.engine.checks import check_continuity, check_equation, check_range, check_sign
 from app.engine.results import CheckResult, Report
 from app.models import FactSet
 from app.rules.loader import Catalog
@@ -54,18 +54,22 @@ def check_liveness(catalog: Catalog, factset: FactSet, report: Report, prior: Fa
             continue
         rule = catalog.get(result.rule_id)
         out.results_checked += 1
-        delta = (result.tolerance or 0) * 10 + 1
+        delta = (result.tolerance or 0) * 10 + 1      # range(X08) 는 허용오차가 없어 +1 → 0~1 범위를 벗어남
         for ev in result.evidence:
             out.perturbations += 1
             if rule.kind == "sign":                 # 부호 검사는 값을 음수로 뒤집어 본다
                 rerun = check_sign(rule, _bump(factset, ev, delta, flip_sign=True).facts)
+            elif rule.kind == "range":
+                rerun = check_range(rule, _bump(factset, ev, delta).facts)
             elif rule.kind == "equation":
                 eq = next(e for e in rule.equations if str(e) == result.equation)
                 rerun = check_equation(rule, eq, _bump(factset, ev, delta).facts)
             else:                                   # continuity: 바뀐 숫자가 속한 공시만 바꿔 다시 비교
                 cur = _bump(factset, ev, delta) if ev.role == "이번 공시" else factset
                 old = _bump(prior, ev, delta) if ev.role == "전기 공시" else prior
-                rerun = check_continuity(rule, cur, old)
+                # 바뀐 계정 하나만 다시 비교 (X09 는 본문 전 계정이라 전부 다시 돌리면 느림)
+                one = rule.model_copy(update={"concepts": [ev.concept], "all_body": False})
+                rerun = check_continuity(one, cur, old)
             again = next((r for r in rerun if _same_check(r, result)), None)
             if again is not None and again.status == "불일치":
                 out.caught += 1

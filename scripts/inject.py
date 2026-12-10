@@ -5,6 +5,7 @@ scripts/inject.py — 오류 심기 실험: 정상 공시에 오류를 하나씩
   python -m scripts.inject                  # 가장 최근 공시 (전년도 공시가 있으면 X05 포함)
   python -m scripts.inject --sample 300     # 규칙 범위 밖 무작위 칸 수 (기본 200)
   python -m scripts.inject --seed 7         # 무작위 표본 바꾸기 (기본 42 — 같은 seed 면 같은 결과)
+  python -m scripts.inject --inside 0       # 범위 안 칸 전부 (기본 200개 표본 — X09 로 범위 안이 600칸 넘게 늘어 3-1c 부터 표본)
 
 두 집단을 따로 잰다 (섞으면 숫자가 의미 없어짐)
   범위 안 : 정상 검사에서 근거로 쓰인 칸 전부 = 규칙이 '보는' 칸 → 여기서 놓치면 규칙·엔진의 약점
@@ -47,7 +48,7 @@ def pick_partner(facts, i, rng) -> int | None:
 
 def main(argv=None) -> int:
     args = argv if argv is not None else sys.argv[1:]
-    sample, seed = _arg(args, "--sample", 200), _arg(args, "--seed", 42)
+    sample, seed, inside_n = _arg(args, "--sample", 200), _arg(args, "--seed", 42), _arg(args, "--inside", 200)
     loaded = [fact_store.load(p).factset for p in sorted(FACTS_DIR.glob("*.facts.json"))]
     if not loaded:
         print("data/facts/ 가 비어 있습니다. 먼저 python -m scripts.build_facts")
@@ -65,11 +66,14 @@ def main(argv=None) -> int:
     rest = [i for i, f in enumerate(factset.facts) if (f.context_id, f.concept) not in used]
     rng = random.Random(seed)
     outside = sorted(rng.sample(rest, min(sample, len(rest))))
+    if inside_n and len(inside) > inside_n:
+        inside = sorted(rng.sample(inside, inside_n))
 
     f = factset.filing
     print(f"== 오류 심기 실험: {f.corp_name} {f.fiscal_year} (접수번호 {f.rcept_no}) · 규칙 {catalog.version}"
           f"{' · 전기 공시 ' + str(prior.filing.fiscal_year) if prior else ' · 전기 공시 없음(X05 제외)'}")
-    print(f"   숫자 칸 {len(factset.facts):,}개 중 규칙 범위 안 {len(inside)}개(전부) / 범위 밖 표본 {len(outside)}개 (seed {seed})")
+    print(f"   숫자 칸 {len(factset.facts):,}개 중 규칙 범위 안 {len(used)}개 → 표본 {len(inside)}개 / "
+          f"범위 밖 표본 {len(outside)}개 (seed {seed})")
 
     outcomes: list[Outcome] = []
     skipped = Counter()
