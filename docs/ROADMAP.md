@@ -68,7 +68,7 @@
 - [x] 3-2b X11 음수 금지 계정 (DQC 0080, E9): 5개사 탐지 83 → 122, '부호' 정정 0 → 36/58, 오류 심기 주석 부호 0% → 30%
 
 ## 4단계 — 창구 (FastAPI)
-- [ ] 4-1 `/health`, `/rules`
+- [x] 4-1 `/health`, `/rules`, `/rules/{id}` — `app/api/` (창구용 모양은 엔진 모델과 분리), `uvicorn app.api.main:app --reload` → `/docs`
 - [ ] 4-2 `/validate` (Arelle은 한 프로세스에 한 세션 → 요청을 줄 세워 처리)
 - [ ] 4-3 `/reports/{id}` 와 결과 저장
 

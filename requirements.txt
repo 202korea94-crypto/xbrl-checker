@@ -16,5 +16,6 @@ pyyaml>=6
 # 테스트
 pytest>=8
 
-# 예정 — 해당 단계에서 추가
-# 4-1: fastapi, uvicorn (API 서버)
+# 4-1: API 서버 — FastAPI(주소·입출력 모양 정의, /docs 자동 설명서) + uvicorn(실제로 요청을 받는 서버 프로그램)
+fastapi>=0.115
+uvicorn[standard]>=0.30
