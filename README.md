@@ -7,6 +7,8 @@ DART에 공시된 XBRL 재무제표를 읽어, 숫자가 서로 맞는지(합계
 - **어떻게**: XBRL 원본 → [Arelle](https://github.com/Arelle/Arelle)로 읽기 → 규칙 엔진(Python) → FastAPI로 제공
 - **AI 역할**: 1단계 검증에는 쓰지 않음. 2단계 주석 태깅 추천에만 쓰고, 그 결과도 Python이 다시 검증
 
+> **효용 증거**: 실제 정정 16개사에서 원본 단계에 고쳐질 칸을 Arelle 계산 검증은 30칸, 이 검증기는 150칸 짚음. Arelle 경보 608건은 정정으로 하나도 고쳐지지 않음(늘 뜨는 경보) — [docs/UTILITY.md](docs/UTILITY.md)
+>
 > 진행 상황: [docs/ROADMAP.md](docs/ROADMAP.md) · 구조와 설계 결정: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 ## 시작하기 (Windows)
