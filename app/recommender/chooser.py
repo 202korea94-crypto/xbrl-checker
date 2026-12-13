@@ -106,14 +106,14 @@ def _cand(qnames: list[str], info: dict) -> list[dict]:
     return [{"id": f"C{i + 1}", "qname": q, "names": info.get(q, {}).get("names", [])[:5]} for i, q in enumerate(qnames)]
 
 
-def build_tables(cells: list[dict], info: dict) -> list[Table]:
+def build_tables(cells: list[dict], info: dict, table_name: str = "유형자산 변동표") -> list[Table]:
     """cells: rec_baseline 이 쓴 cells.jsonl 중 이월 안 된 칸. info: candidates.json (qname → 이름들)."""
     tables: dict[tuple[str, str], Table] = {}
     for c in cells:
         key = (c["rcept_no"], c["scope"])
         t = tables.get(key)
         if t is None:
-            t = tables[key] = Table(key, {"table": {"company": c["company"], "scope": c["scope"], "name": "유형자산 변동표"},
+            t = tables[key] = Table(key, {"table": {"company": c["company"], "scope": c["scope"], "name": table_name},
                                           "rows": [], "parts": []})
         if c["row_label"] not in t.row_id:
             rid = f"R{len(t.row_id) + 1}"
@@ -191,25 +191,26 @@ def vote(raws: list[dict]) -> dict:
     return out
 
 
-def cache_key(model: str, payload: dict, sample: int = 0) -> str:
-    blob = json.dumps({"model": model, "prompt": PROMPT_VERSION, "system": SYSTEM_PROMPT, "payload": payload, "sample": sample},
+def cache_key(model: str, payload: dict, sample: int = 0, system: str = SYSTEM_PROMPT, version: str = PROMPT_VERSION) -> str:
+    blob = json.dumps({"model": model, "prompt": version, "system": system, "payload": payload, "sample": sample},
                       ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:20]
 
 
-def ask(client, model: str, table: Table, cache_dir: Path, sample: int = 0) -> dict:
+def ask(client, model: str, table: Table, cache_dir: Path, sample: int = 0,
+        system: str = SYSTEM_PROMPT, version: str = PROMPT_VERSION) -> dict:
     """표 하나 → AI 응답 (dict). 같은 모델·지침서·입력이면 저장된 응답을 다시 쓴다 → 재현 가능, 비용 0.
 
     반환: {"raw": 파싱한 JSON 또는 {}, "usage": {...}, "cached": bool, "error": str|None}
     """
-    path = cache_dir / f"{cache_key(model, table.payload, sample)}.json"
+    path = cache_dir / f"{cache_key(model, table.payload, sample, system, version)}.json"
     if path.exists():
         rec = json.loads(path.read_text(encoding="utf-8"))
         return {**rec, "cached": True}
     try:
         resp = client.chat.completions.create(
             model=model,
-            messages=[{"role": "system", "content": SYSTEM_PROMPT},
+            messages=[{"role": "system", "content": system},
                       {"role": "user", "content": json.dumps(table.payload, ensure_ascii=False)}],
             response_format={"type": "json_schema", "json_schema": {"name": "tag_choice", "strict": True, "schema": SCHEMA}},
         )
@@ -220,7 +221,7 @@ def ask(client, model: str, table: Table, cache_dir: Path, sample: int = 0) -> d
         raw, usage, error = {}, {}, "AI 응답이 JSON 이 아님"
     except Exception as e:          # API 실패: 메시지에 키가 섞이지 않도록 종류만 남긴다
         return {"raw": {}, "usage": {}, "cached": False, "error": f"API 실패: {type(e).__name__}"}
-    rec = {"model": model, "prompt_version": PROMPT_VERSION, "table": list(table.key), "sample": sample,
+    rec = {"model": model, "prompt_version": version, "table": list(table.key), "sample": sample,
            "raw": raw, "usage": usage, "error": error}
     if error is None:                # 실패한 응답은 저장하지 않는다 → 다음 실행 때 다시 시도
         cache_dir.mkdir(parents=True, exist_ok=True)

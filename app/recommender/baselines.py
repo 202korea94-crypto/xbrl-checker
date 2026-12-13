@@ -74,14 +74,15 @@ def b0(cell: Cell, index: dict) -> Guess:
     return Guess(hit.gold_concept, members, "이월", [hit.gold_concept], [[m] for m in members])
 
 
-def rank_concepts(cell: Cell, lex: Lexicon, elements: dict[str, Element], k: int = K_AI) -> list[str]:
+def rank_concepts(cell: Cell, lex: Lexicon, elements: dict[str, Element], k: int = K_AI,
+                  context_word: str = CONTEXT_WORD) -> list[str]:
     scored = []
     for q, names in lex.concepts.items():
         el = elements.get(q)
         if (el is None or el.abstract or el.is_member or el.period_type != cell.period_kind
                 or not type_fits(el.item_type, cell.unit)):
             continue
-        s = max(dice(cell.row_label, n) for n in names) + (CONTEXT_BONUS if CONTEXT_WORD in q else 0)
+        s = max(dice(cell.row_label, n) for n in names) + (CONTEXT_BONUS if context_word in q else 0)
         scored.append((s, q))
     return [q for _, q in sorted(scored, reverse=True)[:k]]
 
@@ -91,10 +92,10 @@ def rank_members(part: str, lex: Lexicon, k: int = K_AI) -> list[str]:
     return [q for _, q in scored[:k]]
 
 
-def b1(cell: Cell, index: dict, lex: Lexicon, elements: dict) -> Guess:
+def b1(cell: Cell, index: dict, lex: Lexicon, elements: dict, context_word: str = CONTEXT_WORD) -> Guess:
     g = b0(cell, index)
     if g.source == "이월":
         return g
-    cs = rank_concepts(cell, lex, elements)
+    cs = rank_concepts(cell, lex, elements, context_word=context_word)
     ms = [rank_members(p, lex) for p in cell.col_label.split(" / ")]
     return Guess(cs[0] if cs else None, tuple(m[0] if m else "" for m in ms), "검색", cs, ms)

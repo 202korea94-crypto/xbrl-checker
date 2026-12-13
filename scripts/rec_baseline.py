@@ -17,7 +17,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from app.recommender.baselines import K_AI, K_SHOW, b0, b1, carry_index, norm
-from app.recommender.dataset import PPE_AXIS, Cell, cells_from
+from app.recommender.dataset import Cell, cells_from
+from app.recommender.specs import PPE, SPECS, TableSpec
 from app.recommender.lexicon import build
 from app.recommender.taxonomy import is_standard, load_elements
 from app.settings import get_settings
@@ -37,15 +38,15 @@ def locate_pair(rcept: str) -> tuple[Path, Path]:
     return zp, fp
 
 
-def load(rcept: str) -> tuple[Path, list[Cell]]:
+def load(rcept: str, spec: TableSpec = PPE) -> tuple[Path, list[Cell]]:
     zp, fp = locate_pair(rcept)
-    return zp, cells_from(zp, fact_store.load(fp).factset)
+    return zp, cells_from(zp, fact_store.load(fp).factset, spec.axis)
 
 
-def scores(cell: Cell, g) -> dict[str, bool]:
+def scores(cell: Cell, g, axis: str = PPE.axis) -> dict[str, bool]:
     """채점 네 가지 + 상한(K개 안). 구성원은 열 라벨 조각 순서 = 정답 차원 순서."""
     gold_members = [m for _, m in cell.gold_dims]
-    ppe_idx = [a for a, _ in cell.gold_dims].index(PPE_AXIS)
+    ppe_idx = [a for a, _ in cell.gold_dims].index(axis)
     out = {
         "요소": g.concept == cell.gold_concept,
         "종류 구성원": len(g.dims) > ppe_idx and g.dims[ppe_idx] == gold_members[ppe_idx],
@@ -66,16 +67,34 @@ def scores(cell: Cell, g) -> dict[str, bool]:
     return out
 
 
-def main() -> int:
+def prior_status(r: dict, prior_cells: list) -> str:
+    """전년 상태 (7-2a 와 같은 세 가지) — 유형자산은 manifest 에 고정된 값, 다른 표는 같은 규칙으로 계산."""
+    if not r["rcept_2024"]:
+        return "전년도 미확보"
+    return "전년 이 표 태깅 있음" if prior_cells else "전년 이 표 태깅 없음 (첫 도입)"
+
+
+def main(argv=None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--table", default="ppe", choices=sorted(SPECS), help="ppe=유형자산(기본) · provisions=충당부채(8-1)")
+    spec = SPECS[ap.parse_args(argv).table]
+    OUT = spec.out
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
-    rows = [r for r in manifest["filings"] if r["ppe_cells"]]
     elements = load_elements()
 
     cur, prior = {}, {}
-    for r in rows:
-        cur[r["corp_code"]] = load(r["rcept_2025"])
-        prior[r["corp_code"]] = load(r["rcept_2024"])[1] if r["rcept_2024"] else []
-    dev = [r for r in rows if r["group"] == "개발"]
+    for r in manifest["filings"]:                      # 공시 목록·개발/평가 구분은 표와 상관없이 고정 (7-2a)
+        if spec is PPE and not r["ppe_cells"]:
+            continue
+        cur[r["corp_code"]] = load(r["rcept_2025"], spec)
+        prior[r["corp_code"]] = load(r["rcept_2024"], spec)[1] if r["rcept_2024"] else []
+    rows = [{**r, "prior_status": r["prior_status"] if spec is PPE else prior_status(r, prior[r["corp_code"]])}
+            for r in manifest["filings"] if r["corp_code"] in cur and cur[r["corp_code"]][1]]
+    dev = [r for r in manifest["filings"] if r["group"] == "개발"]     # 사전은 개발용 5개사 공시 전체 (표가 없어도 라벨은 씀)
+    for r in dev:
+        if r["corp_code"] not in cur:
+            cur[r["corp_code"]] = load(r["rcept_2025"], spec)
     dev_zips = [cur[r["corp_code"]][0] for r in dev] + [locate_pair(r["rcept_2024"])[0] for r in dev if r["rcept_2024"]]
     lex = build(dev_zips, [c for r in dev for c in cur[r["corp_code"]][1]])
 
@@ -92,8 +111,8 @@ def main() -> int:
             index = carry_index(prior[r["corp_code"]])
             c = Counter()
             for cell in cells:
-                g0, g1 = b0(cell, index), b1(cell, index, lex, elements)
-                s1 = scores(cell, g1)
+                g0, g1 = b0(cell, index), b1(cell, index, lex, elements, spec.context_word)
+                s1 = scores(cell, g1, spec.axis)
                 carried = g0.source == "이월"
                 c["칸"] += 1
                 c["B0 최종"] += carried and g0.concept == cell.gold_concept and list(g0.dims) == [m for _, m in cell.gold_dims]
@@ -114,7 +133,7 @@ def main() -> int:
             groups[f"{r['group']} · {r['prior_status']}"] += c
 
     pct = lambda a, b: f"{a / b:4.0%}" if b else "  - "
-    print(f"사전: 개발용 {len(dev)}개사 공시 {len(lex.sources)}개 → 요소 {len(lex.concepts)} · 구성원 {len(lex.members)} (고정)")
+    print(f"[{spec.name}] 사전: 개발용 {len(dev)}개사 공시 {len(lex.sources)}개 → 요소 {len(lex.concepts)} · 구성원 {len(lex.members)} (고정)")
     print(f"{'묶음':4} {'회사':8} {'전년 상태':16} {'칸':>4} {'B0':>4} | {'B1 요소':>6} {'종류':>4} {'전체차원':>6} {'최종':>4} | "
           f"{'이월X':>4} {'최종':>4} " + " ".join(f"{'상한@' + str(k):>6}" for k in KS))
     for r, c in sorted(per, key=lambda x: (x[0]["group"] != "개발", x[0]["prior_status"], x[0]["corp_name"])):

@@ -19,6 +19,7 @@ from pathlib import Path
 from app.recommender.baselines import K_SHOW
 from app.recommender.chooser import EXTENSION, N_SAMPLES, build_tables, cache_key, validate, vote
 from app.recommender.review import duplicate_tags, other_asset
+from app.recommender.specs import PPE, TableSpec
 
 OUT = Path("output/recommender")
 
@@ -37,11 +38,12 @@ class Decision:
     cells: int = 0                 # 이 판단이 정하는 칸 수
     gold: str | None = None        # 회사가 실제 제출한 태그 (데모·채점용. 화면에서는 기본으로 숨김)
     more: list[str] = field(default_factory=list)        # 화면 3개 밖의 나머지 AI 후보 (사람이 직접 고를 수 있게)
+    trust_high: bool = True        # 이 표 종류에서 AI 확신 high 를 믿나 (specs.TableSpec.trust_high)
 
     @property
     def needs_human(self) -> bool:
         return (self.recommended in (None, EXTENSION) or self.confidence in ("medium", "low")
-                or bool(self.checks))
+                or bool(self.checks) or (self.source != "이월" and not self.trust_high))
 
 
 @dataclass
@@ -65,10 +67,10 @@ def _options(rec: str | None, ranked: list[str]) -> list[str]:
     return opts + [EXTENSION]
 
 
-def _ai_picks(t, model: str, cache_dir: Path) -> tuple[dict, dict]:
+def _ai_picks(t, model: str, cache_dir: Path, spec: TableSpec = PPE) -> tuple[dict, dict]:
     raws = []
     for k in range(N_SAMPLES):
-        p = cache_dir / f"{cache_key(model, t.payload, k)}.json"
+        p = cache_dir / f"{cache_key(model, t.payload, k, spec.system_prompt, spec.prompt_version)}.json"
         if p.exists():
             rec = json.loads(p.read_text(encoding="utf-8"))
             if rec.get("raw"):
@@ -79,10 +81,11 @@ def _ai_picks(t, model: str, cache_dir: Path) -> tuple[dict, dict]:
     return picks, agree
 
 
-def build(group: str, model: str, out: Path = OUT) -> list[TableView]:
+def build(group: str, model: str, out: Path | None = None, spec: TableSpec = PPE) -> list[TableView]:
+    out = out or spec.out
     info = json.loads((out / "candidates.json").read_text(encoding="utf-8"))
     cells = [c for c in map(json.loads, (out / "cells.jsonl").read_text(encoding="utf-8").splitlines()) if c["group"] == group]
-    ai_tables = {t.key: t for t in build_tables([c for c in cells if c["source"] == "검색"], info)}
+    ai_tables = {t.key: t for t in build_tables([c for c in cells if c["source"] == "검색"], info, spec.name)}
 
     by_table = defaultdict(list)
     for c in cells:
@@ -91,7 +94,7 @@ def build(group: str, model: str, out: Path = OUT) -> list[TableView]:
     views = []
     for key, tcells in by_table.items():
         t = ai_tables.get(key)
-        picks, agree = _ai_picks(t, model, out / "ai_cache") if t else ({}, {})
+        picks, agree = _ai_picks(t, model, out / "ai_cache", spec) if t else ({}, {})
         rows, parts = {}, {}
         # 1) AI 판단 — 표 단위 응답에서
         if t:
@@ -141,8 +144,10 @@ def build(group: str, model: str, out: Path = OUT) -> list[TableView]:
         for label, n in hit_parts.items():
             parts[label].checks.append(f"중복 태그 {n}칸 — 다른 칸과 같은 태그")
         for r in rows.values():
-            if other_asset(r.recommended):
+            if spec.other_asset_check and other_asset(r.recommended):
                 r.checks.append("유형자산 표에 다른 자산의 요소")
+        for d in [*rows.values(), *parts.values()]:
+            d.trust_high = spec.trust_high
         c0 = tcells[0]
         views.append(TableView(key[0], key[1], c0["company"], c0["prior_status"], tcells,
                                list(rows.values()), list(parts.values())))

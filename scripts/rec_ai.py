@@ -18,8 +18,9 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from app.recommender.chooser import EXTENSION, N_SAMPLES, PROMPT_VERSION, ask, build_tables, validate, vote
+from app.recommender.chooser import EXTENSION, N_SAMPLES, ask, build_tables, validate, vote
 from app.recommender.taxonomy import is_standard
+from app.recommender.specs import SPECS
 from app.settings import get_settings
 
 OUT = Path("output/recommender")
@@ -47,7 +48,11 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--group", default="개발", choices=["개발", "평가"])
     ap.add_argument("--again", action="store_true", help="평가용을 다시 돌림 (기록에 '재실행'으로 남음)")
+    ap.add_argument("--table", default="ppe", choices=sorted(SPECS), help="ppe=유형자산(기본) · provisions=충당부채(8-1)")
     args = ap.parse_args(argv)
+    spec = SPECS[args.table]
+    OUT = spec.out
+    PROMPT_VERSION = spec.prompt_version
 
     s = get_settings()
     if not s.has_openai_key():
@@ -68,11 +73,12 @@ def main(argv=None) -> int:
     info = json.loads((OUT / "candidates.json").read_text(encoding="utf-8"))
     cells = [c for c in map(json.loads, cells_path.read_text(encoding="utf-8").splitlines())
              if c["group"] == args.group and c["source"] == "검색"]
-    tables = build_tables(cells, info)
+    tables = build_tables(cells, info, spec.name)
 
     usage, problems, picks_by_table = Counter(), [], {}
     for i, t in enumerate(tables, 1):
-        recs = [ask(client, s.openai_model, t, OUT / "ai_cache", k) for k in range(N_SAMPLES)]
+        recs = [ask(client, s.openai_model, t, OUT / "ai_cache", k, spec.system_prompt, spec.prompt_version)
+                for k in range(N_SAMPLES)]
         ok_raws = [r["raw"] for r in recs if not r.get("error") and r.get("raw")]
         for r in recs:
             if r.get("error"):
@@ -106,7 +112,7 @@ def main(argv=None) -> int:
             k[f"확신 {g['확신']} 오답"] += not g["최종"]
 
     pct = lambda a, b: f"{a / b:4.0%}" if b else "  - "
-    print(f"\n모델 {s.openai_model} · 지침서 {PROMPT_VERSION} · 표 {len(tables)}개 · 이번 실행 토큰 입력 {usage['input']:,} / 출력 {usage['output']:,}")
+    print(f"\n[{spec.name}] 모델 {s.openai_model} · 지침서 {PROMPT_VERSION} · 표 {len(tables)}개 · 이번 실행 토큰 입력 {usage['input']:,} / 출력 {usage['output']:,}")
     for key in sorted(groups):
         k = groups[key]
         n = k["칸"]

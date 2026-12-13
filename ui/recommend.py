@@ -19,7 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pandas as pd
 import streamlit as st
 
-from app.recommender.decisions import OUT, apply, build, save
+from app.recommender.decisions import apply, build, save
+from app.recommender.specs import PPE, SPECS
 from app.recommender.taxonomy import load_elements
 from app.settings import get_settings
 from ui.rec_view import ROLE, badge, box_class, card_html, check_typed, human_cells, option_label
@@ -37,8 +38,8 @@ st.markdown(f"""
 
 
 @st.cache_resource
-def load(group: str, model: str):
-    return build(group, model)
+def load(group: str, model: str, table: str):
+    return build(group, model, spec=SPECS[table])
 
 
 @st.cache_resource
@@ -50,23 +51,27 @@ def elements() -> dict:
 
 
 @st.cache_data
-def candidate_names() -> dict:
-    return json.loads((OUT / "candidates.json").read_text(encoding="utf-8"))
+def candidate_names(table: str) -> dict:
+    return json.loads((SPECS[table].out / "candidates.json").read_text(encoding="utf-8"))
 
-
-if not (OUT / "cells.jsonl").exists():
-    st.error("추천 결과가 없습니다. 먼저 `python -m scripts.rec_baseline` 과 `python -m scripts.rec_ai` 를 실행하세요.")
-    st.stop()
 
 model = get_settings().openai_model
-info = candidate_names()
 
 # ---------------- 왼쪽: 표 고르기 ----------------
 with st.sidebar:
     st.header("태깅 추천 승인")
+    table = st.radio("표 종류", list(SPECS), format_func=lambda k: SPECS[k].name, horizontal=True)
+    spec = SPECS[table]
+    if not (spec.out / "cells.jsonl").exists():
+        st.error(f"{spec.name} 추천 결과가 없습니다. 먼저 `python -m scripts.rec_baseline --table {table}` 과 "
+                 f"`python -m scripts.rec_ai --table {table}` 를 실행하세요.")
+        st.stop()
+    info = candidate_names(table)
+    if not spec.trust_high:
+        st.warning("이 표 종류는 개발용에서 AI 확신이 검증되지 않아(확신 높음인데 틀린 비율이 높음) AI 판단을 **모두** 사람이 봅니다.")
     group = st.radio("회사 묶음", ["평가", "개발"], horizontal=True,
                      help="평가용 = 지침서를 다듬을 때 보지 않은 회사들")
-    views = load(group, model)
+    views = load(group, model, table)
     if not views:
         st.warning("이 묶음에 표가 없습니다.")
         st.stop()
@@ -81,7 +86,7 @@ with st.sidebar:
     st.caption(f"모델 {model} · 저장된 응답만 읽음 (AI 호출 없음)")
 
 # ---------------- 위: 요약 ----------------
-st.subheader(f"{view.company} · {view.scope} — 유형자산 변동표")
+st.subheader(f"{view.company} · {view.scope} — {spec.name}")
 st.caption(f"접수번호 {view.rcept_no} · 전년 상태: {view.prior_status}")
 human = [d for d in view.decisions if d.needs_human]
 c1, c2, c3, c4 = st.columns(4)
@@ -161,7 +166,7 @@ why = ("검토자 이름을 넣으세요" if not reviewer.strip() else
        f"사람이 볼 판단 {unchecked}개를 아직 '확인함' 하지 않았습니다" if unchecked else
        f"답이 없거나 직접 입력이 잘못된 판단 {len(missing)}개 — 고르거나 고치세요" if missing else "")
 if st.button("이 표 승인 기록 저장", type="primary", disabled=blocked):
-    path = save(view, chosen, reviewer.strip())
+    path = save(view, chosen, reviewer.strip(), spec.out)
     st.success(f"저장했습니다: {path}")
 elif why:
     st.caption(why)

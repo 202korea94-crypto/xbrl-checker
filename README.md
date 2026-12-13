@@ -31,12 +31,14 @@ python -m pytest -q
 
 - 정확 일치 = 회사가 제출한 태그와 완전히 같음 / 확장 판단 포함 = 정답이 회사 확장요소·구성원인 칸에 '확장 필요'라고 하면 맞음
 - 사람 일: 칸 1,602 → 판단 462 → 사람이 볼 판단 129. 자동 통과 칸의 오답 4%. 비용 약 0.65달러 (평가용 전체)
+- **다른 표로 옮겨 보기 (충당부채, E23)**: 코드는 설정 하나로 옮겨졌지만 정확도는 아님 — 정확 일치 66.2% vs B1 67.1%, AI 확신 high 오답 40%.
+  개발용에서 확신이 검증되지 않은 표는 AI 판단을 전부 사람이 보게 함(자동 통과 오답 0%, 대신 사람이 볼 칸 53%)
 - 평가용은 지침서를 고정한 뒤 **한 번만** 실행. 자세히: [docs/RECOMMENDER.md](docs/RECOMMENDER.md), 실험 기록 E16~E22
 
 ```powershell
 python -m scripts.rec_baseline        # 후보 만들기 (AI 없음)
 python -m scripts.rec_ai              # 개발용에 AI (.env 에 OPENAI_API_KEY)
-python -m scripts.rec_report          # 평가 한 표 (AI 다시 안 부름)
+python -m scripts.rec_report          # 평가 한 표 (AI 다시 안 부름) · 충당부채는 세 명령 모두 --table provisions
 streamlit run ui/recommend.py         # 승인 화면
 ```
 

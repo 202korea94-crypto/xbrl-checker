@@ -66,12 +66,12 @@ def labels_by_role(z: zipfile.ZipFile) -> dict[str, dict[str, str]]:
     return out
 
 
-def _ppe_role(arcs: dict, concepts: set[str]) -> str | None:
-    """유형자산 변동표 = 유형자산 축이 들어 있고, 칸의 계정이 가장 많이 들어 있는 표."""
+def _ppe_role(arcs: dict, concepts: set[str], axis: str = PPE_AXIS) -> str | None:
+    """변동표 = 그 축(유형자산·충당부채 …)이 들어 있고, 칸의 계정이 가장 많이 들어 있는 표."""
     best, score = None, 0
     for role, rows in arcs.items():
         nodes = {c for p, c, _, _ in rows} | {p for p, _, _, _ in rows}
-        if PPE_AXIS not in nodes:
+        if axis not in nodes:
             continue
         s = len(nodes & concepts)
         if s > score:
@@ -92,16 +92,16 @@ def _row_label(concept: str, kind: str, role_rows: list, labels: dict) -> str:
     return lab.get(STD) or concept.split(":")[1]
 
 
-def cells_from(zip_path: Path, factset: FactSet) -> list[Cell]:
-    """이번 사업연도(당기)의 유형자산 축이 달린 숫자 칸 전부."""
+def cells_from(zip_path: Path, factset: FactSet, axis: str = PPE_AXIS) -> list[Cell]:
+    """이번 사업연도(당기)의 그 축(기본: 유형자산)이 달린 숫자 칸 전부."""
     fy = factset.filing.fiscal_year
     facts = [f for f in factset.facts
-             if any(a == PPE_AXIS for a, _ in f.other_dims) and f.period.end.year == fy]
+             if any(a == axis for a, _ in f.other_dims) and f.period.end.year == fy]
     if not facts:
         return []
     with zipfile.ZipFile(zip_path) as z:
         arcs, labels = _arcs(z), labels_by_role(z)
-    role = _ppe_role(arcs, {f.concept for f in facts})
+    role = _ppe_role(arcs, {f.concept for f in facts}, axis)
     role_rows = arcs.get(role, []) if role else []
     out = []
     for f in facts:

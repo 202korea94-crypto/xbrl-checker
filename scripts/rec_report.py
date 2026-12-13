@@ -18,6 +18,7 @@ from collections import Counter
 from pathlib import Path
 
 from app.recommender.review import duplicate_tags, other_asset
+from app.recommender.specs import SPECS
 from app.recommender.taxonomy import is_standard
 
 OUT = Path("output/recommender")
@@ -33,7 +34,10 @@ def right(pick, gold) -> bool:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--group", default="평가", choices=["개발", "평가"])
-    g = ap.parse_args(argv).group
+    ap.add_argument("--table", default="ppe", choices=sorted(SPECS))
+    args = ap.parse_args(argv)
+    g, spec = args.group, SPECS[args.table]
+    OUT = spec.out
     ai_path = OUT / f"ai_cells_{g}.jsonl"
     if not ai_path.exists():
         print(f"{ai_path} 가 없습니다 — 먼저 python -m scripts.rec_ai --group {g}")
@@ -61,9 +65,10 @@ def main(argv=None) -> int:
     dup = duplicate_tags(rows, "rec_concept", "rec_dims")
     dup_gold = duplicate_tags(rows, "gold_concept", "gold_dims_list")          # 헛경보 기준: 정답 태그에도 걸리나
     for i, r in enumerate(rows):
-        r["R1"], r["R2"] = i in dup, other_asset(r["rec_concept"])
+        r["R1"], r["R2"] = i in dup, spec.other_asset_check and other_asset(r["rec_concept"])
         ext = r["rec_concept"] == EXT or EXT in r["rec_dims"]
-        r["human"] = r["conf"] in ("medium", "low") or ext or r["R1"] or r["R2"] or r["rec_concept"] is None
+        r["human"] = (r["conf"] in ("medium", "low") or ext or r["R1"] or r["R2"] or r["rec_concept"] is None
+                      or (r["conf"] == "high" and not spec.trust_high))      # 확신을 믿지 않는 표 → AI 칸은 전부 사람
 
     n = len(rows)
     k = Counter()
@@ -85,7 +90,7 @@ def main(argv=None) -> int:
     pct = lambda a, b: f"{a / b:.0%}" if b else "-"
     run = next(iter(sorted((OUT / "ai_runs").glob(f"{g}_*.json"))), None)
     usage = json.loads(run.read_text(encoding="utf-8")).get("usage", {}) if run else {}
-    print(f"[{g}] 유형자산 변동표 {n}칸 (이월 {k['이월']} · AI {n - k['이월']})\n")
+    print(f"[{g}] {spec.name} {n}칸 · AI 확신 high 자동 통과: {'예' if spec.trust_high else '아니오 (개발용에서 확신이 검증되지 않음)'} ·  (이월 {k['이월']} · AI {n - k['이월']})\n")
     p1 = lambda a, b: f"{a / b:.1%}" if b else "-"
     print("정확도 두 가지 — ① 정확 일치: 요소·구성원이 회사가 제출한 태그와 완전히 같음 /"
           " ② 확장 판단 포함: 정답이 회사 확장요소·확장구성원인 칸은 '확장 필요'라고 하면 맞음 (어떤 확장을 만들지는 사람 몫)")
