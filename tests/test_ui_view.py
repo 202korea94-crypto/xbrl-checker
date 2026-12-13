@@ -14,7 +14,7 @@ def F(rule="X11", sev="경고", pattern="", diff=None, ev=None):
 def test_money_reads_like_a_statement():
     assert money("-1811775000000") == "-1,811,775백만 원"
     assert money("692595") == "692,595원"           # 백만 원으로 안 떨어지면 원 단위 그대로 (X10 사례)
-    assert money("0.52") == "0.52" and money(None) == "–"
+    assert money("5044459101.08") == "5,044,459,101.08원" and money(None) == "–"   # 원화면 소수도 '원' (금양 X10)
 
 
 def test_tone_puts_strong_patterns_first():
@@ -50,3 +50,34 @@ def test_table_shows_input_and_display_side_by_side():
     assert acct("-1811775000000", 1_000_000) == "(1,811,775)" and acct("10888749000000", 1_000_000, flip=True) == "(10,888,749)"
     html = table_html({"which": "전년도 공시", "title": "[D520000] 현금흐름표", "rcept_no": "R", "trimmed": False, "rows": rows})
     assert html.count("(1,811,775)") == 2 and "#fbe8ec" in html             # 문제의 행 강조, 입력·표시 모두 괄호
+
+
+# ---- 6-3: 단위를 화면까지 ----
+from ui.view import fmt, table_unit  # noqa: E402
+
+
+def test_units_are_not_all_won():
+    """GS건설 지분율 90.0000 이 '원'으로, LG전자 주식선택권 수량이 '-0' 으로 보였던 문제."""
+    assert fmt("90.0000", "PURE") == "90 (비율·단위 없음)"
+    assert fmt("0.5234", "PURE") == "0.5234 (비율·단위 없음)"
+    assert fmt("-96940", "SHARES") == "-96,940주"
+    assert fmt("361", "KRWEPS") == "361원/주"
+    assert fmt("43794", "USD") == "43,794 USD"
+    assert fmt("-1811775000000", "KRW") == "-1,811,775백만 원"
+    assert fmt("-1811775000000", "") == "-1,811,775백만 원"          # 단위 없는 예전 결과 = 원화로 간주
+
+
+def test_small_difference_is_not_rounded_to_zero():
+    """이삭엔지니어링: 자본변동표·손익계산서 차이 4만 원이 '차이 -0' 으로 보였음."""
+    f = F(rule="X03", sev="오류")
+    f["difference"], f["unit"] = "-40000", "KRW"
+    assert "-40,000원" in headline(f)
+    rows = finding_rows([f])
+    assert rows[0]["금액"] == "-40,000원"
+
+
+def test_table_unit_follows_the_column_unit():
+    rows = [{"value": "900000"}, {"value": "52"}]
+    assert table_unit(rows, "PURE") == (1, "비율 (단위 없음)")
+    assert table_unit(rows, "SHARES") == (1, "주")
+    assert table_unit([{"value": "3000000"}], "KRW") == (1_000_000, "백만 원")

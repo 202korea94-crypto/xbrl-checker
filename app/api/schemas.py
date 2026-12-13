@@ -71,6 +71,7 @@ class EvidenceOut(BaseModel):
     period: str
     context_id: str = Field(description="원본 .xbrl 에서 이 숫자를 찾는 열쇠")
     rcept_no: str = ""
+    unit: str = Field("", description="KRW·PURE(비율)·SHARES(주식 수)·USD 등. 빈 값 = 예전 결과(원화로 간주)")
 
 
 class FindingOut(BaseModel):
@@ -83,6 +84,7 @@ class FindingOut(BaseModel):
     equation: str
     pattern: str = ""
     difference: str | None = None
+    unit: str = Field("", description="차이·값의 단위 (근거 숫자의 단위)")
     reason: str
     evidence: list[EvidenceOut]
 
@@ -137,6 +139,8 @@ class TableOut(BaseModel):
     role: str
     title: str
     trimmed: bool
+    unit: str = Field("", description="이 표 열의 단위 (문제의 숫자와 같은 단위의 값만 보여 줌)")
+    note: str = Field("", description="표 선택에 대한 안내 (예: 두 해 공시의 표가 다름)")
     rows: list[TableRowOut]
 
 

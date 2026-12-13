@@ -165,7 +165,7 @@ def find_one(facts: list[Fact], term: Term, scope: str, end: date, like: Fact,
 def _evidence(role: str, term: Term, f: Fact, rcept_no: str = "") -> Evidence:
     return Evidence(role=role, term=str(term), concept=f.concept, label=f.label, weight=term.weight,
                     value=f.value, decimals=f.decimals, period=str(f.period), context_id=f.context_id,
-                    rcept_no=rcept_no)
+                    rcept_no=rcept_no, unit=f.unit)
 
 
 def missing_totals(rule: Rule, eq: Equation, facts: list[Fact], scope: str, ends: set[date],

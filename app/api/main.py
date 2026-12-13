@@ -36,7 +36,7 @@ from app.api.jobs import Job, JobQueue
 from app.api.schemas import (EvidenceOut, FilingOut, FindingOut, Health, JobAccepted, JobOut, RuleDetail, RuleList,
                              RuleSummary, TableOut, TableRowOut, ValidateRequest, ValidationResult)
 from app.sources import fact_store
-from app.sources.presentation import table_for
+from app.sources.presentation import candidate_roles, common_role, table_for
 from app.engine.results import CheckResult, Report
 from app.api.store import ReportStore, ReportSummary, StoredReport
 from app.service.pipeline import Pipeline, locate
@@ -121,8 +121,9 @@ def _finding(r: CheckResult) -> FindingOut:
     return FindingOut(rule_id=r.rule_id, rule_name=r.rule_name, severity=r.severity, status=r.status, scope=r.scope,
                       period_end=str(r.period_end), equation=r.equation, pattern=r.pattern,
                       difference=None if r.difference is None else str(r.difference), reason=r.reason,
+                      unit=r.evidence[0].unit if r.evidence else "",
                       evidence=[EvidenceOut(role=e.role, concept=e.concept, label=e.label, value=str(e.value),
-                                            period=e.period, context_id=e.context_id, rcept_no=e.rcept_no)
+                                            period=e.period, context_id=e.context_id, rcept_no=e.rcept_no, unit=e.unit)
                                 for e in r.evidence])
 
 
@@ -188,14 +189,30 @@ def finding_tables(report_id: str, n: int, store: StoreDep) -> list[TableOut]:
     if saved is None or saved.result is None or not 0 <= n < len(saved.result.findings):
         raise HTTPException(status_code=404, detail="없는 결과 또는 번호")
     finding, this = saved.result.findings[n], saved.result.filing.rcept_no
-    tables: dict[tuple[str, str], TableOut] = {}
+    # 1) 근거마다 원본·숫자 파일을 찾고, 보여 줄 수 있는 표 후보를 모은다
+    loaded = []
     for ev in finding.evidence[:6]:                            # 근거가 많아도 표는 몇 개면 충분
         rcept = ev.rcept_no or this
         found = locate(rcept)
         if found is None:
             continue
         zip_path, facts_path = found
-        t = table_for(zip_path, fact_store.load(facts_path).factset, ev.concept, ev.context_id)
+        fs = fact_store.load(facts_path).factset
+        loaded.append((ev, rcept, zip_path, fs, candidate_roles(zip_path, fs, ev.concept, ev.context_id)))
+    # 2) 두 해 공시를 비교하는 결과면 두 공시 모두에 있는 '같은 표'를 고른다 (6-3)
+    by_filing: dict[str, list[str]] = {}
+    for _, rcept, _, _, cands in loaded:
+        by_filing.setdefault(rcept, cands)
+    shared = common_role(list(by_filing.values())) if len(by_filing) > 1 else None
+    note = ""
+    if len(by_filing) > 1 and shared is None:
+        firsts = {r: (c[0] if c else "-") for r, c in by_filing.items()}
+        note = ("두 공시에서 이 숫자가 같은 표에 함께 있지 않아 서로 다른 표를 보여 줍니다 ("
+                + " / ".join(f"{'이번' if r == this else '전년도'} 공시 {code}" for r, code in firsts.items()) + ")")
+    # 3) 표 그리기
+    tables: dict[tuple[str, str], TableOut] = {}
+    for ev, rcept, zip_path, fs, _ in loaded:
+        t = table_for(zip_path, fs, ev.concept, ev.context_id, role_code=shared)
         if t is None:
             continue
         key = (rcept, t.role)
@@ -204,8 +221,8 @@ def finding_tables(report_id: str, n: int, store: StoreDep) -> list[TableOut]:
                 row.flagged = row.flagged or (row.concept == ev.concept and not row.period_start)
             continue
         tables[key] = TableOut(rcept_no=rcept, which="이번 공시" if rcept == this else "전년도 공시", role=t.role,
-                               title=t.title, trimmed=t.trimmed,
-                               rows=[TableRowOut(**vars(r)) for r in t.rows])
+                               title=t.title, trimmed=t.trimmed, unit=t.unit, note=note,
+                               rows=[TableRowOut(**{k: v for k, v in vars(r).items()}) for r in t.rows])
     if not tables:
         raise HTTPException(status_code=404, detail="원본 공시 파일(data/raw)이나 숫자 파일(data/facts)이 이 PC 에 없습니다")
     return sorted(tables.values(), key=lambda t: t.which != "이번 공시")

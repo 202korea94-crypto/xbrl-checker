@@ -38,6 +38,7 @@ class Evidence(BaseModel):
     decimals: int | None
     period: str
     context_id: str
+    unit: str = ""                # KRW·PURE(비율)·SHARES(주식 수)·USD… — 화면이 '원'으로 가정하지 않게 (6-3)
 
 
 class CheckResult(BaseModel):

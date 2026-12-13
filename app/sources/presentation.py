@@ -48,6 +48,7 @@ class Table:
     title: str                 # 예: [D210005] 재무상태표 - 별도
     rows: list[Row] = field(default_factory=list)
     trimmed: bool = False
+    unit: str = ""             # 이 열의 단위 (KRW·PURE·SHARES…) — 같은 단위 값만 보여 준다
 
 
 def _qname(href: str) -> str:
@@ -127,8 +128,7 @@ def _value(facts_by: dict[str, list[Fact]], concept: str, target: Fact, start: b
     return None
 
 
-def table_for(zip_path: Path, factset: FactSet, concept: str, context_id: str, max_rows: int = 16) -> Table | None:
-    """concept 이 들어 있는 표(role)를 골라, 그 표의 같은 묶음(부모 아래) 행들을 값과 함께."""
+def _load(zip_path: Path, factset: FactSet, concept: str, context_id: str):
     target = next((f for f in factset.facts if f.concept == concept and f.context_id == context_id), None)
     if target is None:
         return None
@@ -138,9 +138,12 @@ def table_for(zip_path: Path, factset: FactSet, concept: str, context_id: str, m
     with zipfile.ZipFile(zip_path) as z:
         arcs, titles, labels = _arcs(z), _role_titles(z), _labels(z)
     labels |= {f.concept: f.label for f in factset.facts if f.label}
+    return target, facts_by, arcs, titles, labels
 
+
+def _ranked_roles(target: Fact, facts_by, arcs, concept: str) -> list[str]:
+    """concept 이 들어 있는 표(role)들을 '좋은 순서'로: 연결/별도가 맞고, 같은 열에 값이 많이 채워지는 표가 앞."""
     def score(role: str) -> tuple:
-        # 연결/별도가 맞는 표, 그리고 같은 열에 값이 많이 채워지는 표를 고른다
         code = _role_code(role)
         scope_ok = code[:2] not in STATEMENT_NAMES or (code.endswith("5") == (target.scope == "별도"))
         kids = {c for p, c, _, _ in arcs[role]}
@@ -148,9 +151,30 @@ def table_for(zip_path: Path, factset: FactSet, concept: str, context_id: str, m
         return (scope_ok, filled)
 
     roles = [r for r, rows in arcs.items() if any(c == concept for _, c, _, _ in rows)]
-    if not roles:
+    return sorted(roles, key=score, reverse=True)
+
+
+def candidate_roles(zip_path: Path, factset: FactSet, concept: str, context_id: str) -> list[str]:
+    """이 숫자를 보여 줄 수 있는 표의 코드들 (좋은 순서). 두 해 공시에서 '같은 표'를 고를 때 쓴다 [6-3]."""
+    loaded = _load(zip_path, factset, concept, context_id)
+    if loaded is None:
+        return []
+    target, facts_by, arcs, _, _ = loaded
+    return [_role_code(r) for r in _ranked_roles(target, facts_by, arcs, concept)]
+
+
+def table_for(zip_path: Path, factset: FactSet, concept: str, context_id: str, max_rows: int = 16,
+              role_code: str | None = None) -> Table | None:
+    """concept 이 들어 있는 표(role)를 골라, 그 표의 같은 묶음(부모 아래) 행들을 값과 함께.
+    role_code 를 주면 그 표로 (두 해 공시를 같은 표로 비교하려고, 6-3). 없으면 가장 좋은 표."""
+    loaded = _load(zip_path, factset, concept, context_id)
+    if loaded is None:
         return None
-    role = max(roles, key=score)
+    target, facts_by, arcs, titles, labels = loaded
+    ranked = _ranked_roles(target, facts_by, arcs, concept)
+    if not ranked:
+        return None
+    role = next((r for r in ranked if _role_code(r) == role_code), ranked[0])
     rows = arcs[role]
     children: dict[str, list[tuple[float, str, str]]] = {}
     for p, c, o, pl in rows:
@@ -170,9 +194,21 @@ def table_for(zip_path: Path, factset: FactSet, concept: str, context_id: str, m
 
     walk(parent, 0)
     out = [r for r in out if r.value is not None or r.flagged or children.get(r.concept)]   # 빈 행·빈 소제목 정리
-    table = Table(role=_role_code(role), title=_title(role, _role_code(role), titles), rows=out)
+    table = Table(role=_role_code(role), title=_title(role, _role_code(role), titles), rows=out, unit=target.unit)
     idx = next((i for i, r in enumerate(out) if r.flagged), 0)
     if len(out) > max_rows:                                    # 긴 표는 문제의 행 앞뒤만
         lo = max(0, min(idx - max_rows // 2, len(out) - max_rows))
         table.rows, table.trimmed = out[lo:lo + max_rows], True
     return table
+
+
+def common_role(candidates: list[list[str]]) -> str | None:
+    """여러 공시의 후보 표 목록에서 모두에 있는 표 중 순위 합이 가장 좋은 것. 없으면 None.
+    (삼성전자 자기주식 취득: 한 해는 자본변동표, 다른 해는 현금흐름표가 골라져 비교가 어긋났음 — 사용자 검토)"""
+    lists = [c for c in candidates if c]
+    if len(lists) < 2:
+        return None
+    shared = set(lists[0]).intersection(*lists[1:])
+    if not shared:
+        return None
+    return min(shared, key=lambda code: sum(c.index(code) for c in lists))

@@ -55,7 +55,35 @@ def money(v: str | None) -> str:
     d = Decimal(v)
     if d != 0 and d % 1_000_000 == 0 and abs(d) >= 1_000_000:
         return f"{d / 1_000_000:,.0f}백만 원"
-    return f"{d:,}" if d % 1 else f"{d:,.0f}원"
+    return f"{d:,}원" if d % 1 else f"{d:,.0f}원"
+
+
+def _plain(d: Decimal) -> str:
+    """천 단위 쉼표, 소수는 있는 그대로 (90.0000 → 90, 0.5234 → 0.5234)."""
+    d = d.normalize() if d == d.to_integral_value() else d
+    return f"{d:,.0f}" if d == d.to_integral_value() else f"{d:,f}".rstrip("0").rstrip(".")
+
+
+# 단위별 이름 — XBRL 의 unit 그대로 받아서 사람이 읽는 말로 (6-3: GS건설 지분율 90.0000 이 '원'으로 보였음)
+UNIT_NAMES = {"PURE": "비율", "SHARES": "주", "KRWEPS": "원/주"}
+
+
+def fmt(v: str | None, unit: str | None = "") -> str:
+    """값 + 단위. 원화(또는 단위 모름 = 예전 결과)만 백만 원으로 줄이고, 비율·주식 수·외화는 그대로 + 단위 이름.
+    작은 차이도 0 으로 뭉개지 않는다 (이삭엔지니어링 4만 원 차이가 '-0' 으로 보였음)."""
+    unit = (unit or "KRW").upper()
+    if v in (None, ""):
+        return "–"
+    if unit == "KRW":
+        return money(v)
+    d = Decimal(v)
+    if unit == "PURE":
+        return f"{_plain(d)} (비율·단위 없음)"
+    if unit == "SHARES":
+        return f"{_plain(d)}주"
+    if unit == "KRWEPS":
+        return f"{_plain(d)}원/주"
+    return f"{_plain(d)} {unit}"                # USD 등 외화: 통화 코드 그대로
 
 
 def members(context_id: str) -> list[str]:
@@ -80,9 +108,11 @@ def headline(f: dict) -> str:
     ev = f["evidence"][0] if f["evidence"] else {}
     label = ev.get("label") or ev.get("concept", "").split(":")[-1]
     roles = {e["role"]: e for e in f["evidence"]}
+    unit = f.get("unit") or ev.get("unit")
     if "이번 공시" in roles and "전기 공시" in roles:
-        return f"{label} — 이번 공시 {money(roles['이번 공시']['value'])} / 전년도 공시 {money(roles['전기 공시']['value'])}"
-    what = f"차이 {money(f['difference'])}" if f.get("difference") else f"값 {money(ev.get('value'))}"
+        return (f"{label} — 이번 공시 {fmt(roles['이번 공시']['value'], roles['이번 공시'].get('unit'))}"
+                f" / 전년도 공시 {fmt(roles['전기 공시']['value'], roles['전기 공시'].get('unit'))}")
+    what = f"차이 {fmt(f['difference'], unit)}" if f.get("difference") else f"값 {fmt(ev.get('value'), unit)}"
     return f"{label} — {what}"
 
 
@@ -101,7 +131,8 @@ def finding_rows(findings: list[dict]) -> list[dict]:
             "연결/별도": f["scope"], "기말": f["period_end"],
             "계정": ev.get("label") or ev.get("concept", ""),
             "모양": f.get("pattern") or "",
-            "금액": money(f["difference"]) if f.get("difference") else money(ev.get("value")),
+            "금액": fmt(f["difference"], f.get("unit") or ev.get("unit")) if f.get("difference")
+                    else fmt(ev.get("value"), ev.get("unit")),
         })
     return sorted(rows, key=lambda r: (ORDER[r["_tone"]], r["규칙"], r["연결/별도"], r["기말"]))
 
@@ -117,8 +148,12 @@ def counts(result: dict) -> dict[str, int]:
 
 
 # ---- 5-2: 원래 표 모양 ----
-def table_unit(rows: list[dict]) -> tuple[int, str]:
-    """표 전체를 백만 원으로 보여 줄 수 있으면 백만 원, 아니면 원 (표 안에서 단위를 섞지 않는다)."""
+def table_unit(rows: list[dict], unit: str | None = "") -> tuple[int, str]:
+    """표 전체를 백만 원으로 보여 줄 수 있으면 백만 원, 아니면 원 (표 안에서 단위를 섞지 않는다).
+    원화가 아니면 줄이지 않고 그 단위 이름 그대로 (비율·주·원/주·외화)."""
+    unit = (unit or "KRW").upper()
+    if unit != "KRW":
+        return 1, {"PURE": "비율 (단위 없음)", "SHARES": "주", "KRWEPS": "원/주"}.get(unit, unit)
     vals = [Decimal(r["value"]) for r in rows if r.get("value") not in (None, "")]
     if vals and all(v % 1_000_000 == 0 for v in vals):
         return 1_000_000, "백만 원"
@@ -130,13 +165,13 @@ def acct(v: str | None, scale: int, flip: bool = False) -> str:
     if v in (None, ""):
         return ""
     d = Decimal(v) / scale * (-1 if flip else 1)
-    s = f"{abs(d):,.0f}" if d == d.to_integral_value() else f"{abs(d):,}"
+    s = _plain(abs(d))
     return f"({s})" if d < 0 else s
 
 
 def table_html(t: dict) -> str:
     """표 하나를 HTML 로. 문제의 행은 장미색, 입력값과 화면 표시가 다른 행(괄호 설정)은 표시 칸에 밑줄."""
-    scale, unit = table_unit(t["rows"])
+    scale, unit = table_unit(t["rows"], t.get("unit"))
     esc = lambda x: (x or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     body = []
     for r in t["rows"]:
@@ -149,7 +184,9 @@ def table_html(t: dict) -> str:
     return (f'<div style="font-weight:600;margin:4px 0">{esc(t["which"])} · {esc(t["title"])}</div>'
             f'<div style="font-size:0.8rem;color:#5b6670;margin-bottom:4px">접수번호 {esc(t["rcept_no"])} · 단위 {unit}'
             f'{" · 표의 일부(문제의 행 앞뒤)" if t["trimmed"] else ""}</div>'
-            '<table style="width:100%;border-collapse:collapse;font-size:0.9rem;font-variant-numeric:tabular-nums">'
+            + (f'<div style="font-size:0.8rem;background:{COLORS["사람"]};padding:2px 6px;margin-bottom:4px">'
+               f'{esc(t["note"])}</div>' if t.get("note") else "")
+            + '<table style="width:100%;border-collapse:collapse;font-size:0.9rem;font-variant-numeric:tabular-nums">'
             '<tr style="border-bottom:1px solid #999"><th style="text-align:left">계정</th>'
             '<th style="text-align:right">입력값</th><th style="text-align:right">화면 표시</th></tr>'
             + "".join(body) + "</table>")
