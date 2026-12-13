@@ -32,6 +32,7 @@ class Cell:
     unit: str
     gold_concept: str
     gold_dims: tuple[tuple[str, str], ...] = field(default_factory=tuple)
+    period: str = ""                # '2025-12-31' 또는 '2025-01-01~2025-12-31' (7-4: 기초·기말을 날짜로 구분해 중복 태그 검사)
 
     @property
     def gold_member(self) -> str:
@@ -108,7 +109,8 @@ def cells_from(zip_path: Path, factset: FactSet) -> list[Cell]:
         out.append(Cell(company=factset.filing.corp_name, rcept_no=factset.filing.rcept_no, scope=f.scope,
                         period_kind=f.period.kind, row_label=_row_label(f.concept, f.period.kind, role_rows, labels),
                         col_label=cols, value=str(f.value), unit=f.unit,
-                        gold_concept=f.concept, gold_dims=tuple(f.other_dims)))
+                        gold_concept=f.concept, gold_dims=tuple(f.other_dims),
+                        period=f"{f.period.start}~{f.period.end}" if f.period.start else str(f.period.end)))
     return out
 
 

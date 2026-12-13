@@ -105,3 +105,21 @@ def test_samples_cached_separately(tmp_path):
         ask(fc, "m", t, tmp_path, k)
     ask(fc, "m", t, tmp_path, 1)
     assert fc.calls == 3 and len(list(tmp_path.iterdir())) == 3
+
+
+def test_report_right_accepts_carried_company_extension():
+    from scripts.rec_report import right
+    assert right("entity1:ToolsMember", "entity1:ToolsMember")      # 이월: 그 회사 작년 확장을 그대로
+    assert right("EXTENSION", "entity1:ToolsMember")                # AI: 확장 필요라고 판단
+    assert not right("ifrs-full:MachineryMember", "entity1:ToolsMember")
+    assert not right("EXTENSION", "ifrs-full:MachineryMember")
+
+
+def test_duplicate_tag_rule():
+    from app.recommender.review import duplicate_tags, other_asset
+    base = {"rcept_no": "1", "scope": "연결", "period": "2025"}
+    rows = [{**base, "c": "A", "d": ["M"]}, {**base, "c": "A", "d": ["M"]}, {**base, "c": "A", "d": ["N"]},
+            {**base, "c": "EXTENSION", "d": ["M"]}, {**base, "c": "EXTENSION", "d": ["M"]}]
+    assert duplicate_tags(rows, "c", "d") == {0, 1}                 # 확장 필요 칸끼리는 태그가 없으니 검사 안 함
+    assert other_asset("ifrs-full:AcquisitionsThroughBusinessCombinationsIntangibleAssetsOtherThanGoodwill")
+    assert not other_asset("ifrs-full:DecreaseThroughClassifiedAsHeldForSalePropertyPlantAndEquipment")
