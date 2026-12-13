@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 import zipfile
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -115,15 +115,32 @@ def _title(role_uri: str, code: str, titles: dict[str, str]) -> str:
     return f"[{code}] {kind}{scope}"
 
 
+BS_ANCHORS = {"ifrs-full:Assets", "ifrs-full:Liabilities", "ifrs-full:Equity", "ifrs-full:CashAndCashEquivalents"}
+
+
+def prev_balance_date(facts_by: dict[str, list[Fact]], target: Fact) -> date | None:
+    """target 기말 바로 앞의 재무상태표 기말 (같은 연결/별도). 시점형 숫자의 '기초' = 이 날의 금액."""
+    ends = {f.period.end for c in BS_ANCHORS for f in facts_by.get(c, [])
+            if f.scope == target.scope and f.period.kind == "instant" and f.period.end < target.period.end}
+    return max(ends) if ends else None
+
+
 def _value(facts_by: dict[str, list[Fact]], concept: str, target: Fact, start: bool) -> str | None:
-    """표의 같은 열: 같은 연결/별도·조건(dims), 같은 기간. '기초' 행은 기간 시작 시점."""
+    """표의 같은 열: 같은 연결/별도·조건(dims), 같은 기간. '기초' 행은 기간 시작 시점.
+    target 이 시점형(instant)이면 시작일이 없으므로 '기초' = 직전 재무상태표 기말의 금액 [E15].
+    (예전엔 기말 값을 그대로 가져와 금양 재무활동 부채 기초가 기말과 똑같이 보였음) 못 찾으면 None — 화면에 '확인 불가'."""
+    if start:
+        when = ([target.period.start, target.period.start - timedelta(days=1)] if target.period.start
+                else [d for d in [prev_balance_date(facts_by, target)] if d])
+        for f in facts_by.get(concept, []):
+            if (f.scope == target.scope and f.other_dims == target.other_dims and f.unit == target.unit
+                    and f.period.kind == "instant" and f.period.end in when):
+                return str(f.value)
+        return None
     for f in facts_by.get(concept, []):
         if f.scope != target.scope or f.other_dims != target.other_dims or f.unit != target.unit:
             continue
-        if start and target.period.start:
-            if f.period.kind == "instant" and f.period.end in (target.period.start, target.period.start - timedelta(days=1)):
-                return str(f.value)
-        elif f.period.end == target.period.end and (f.period.kind == "instant" or f.period.start == target.period.start):
+        if f.period.end == target.period.end and (f.period.kind == "instant" or f.period.start == target.period.start):
             return str(f.value)
     return None
 
@@ -143,15 +160,18 @@ def _load(zip_path: Path, factset: FactSet, concept: str, context_id: str):
 
 def _ranked_roles(target: Fact, facts_by, arcs, concept: str) -> list[str]:
     """concept 이 들어 있는 표(role)들을 '좋은 순서'로: 연결/별도가 맞고, 같은 열에 값이 많이 채워지는 표가 앞."""
-    def score(role: str) -> tuple:
+    def scope_ok(role: str) -> bool:
+        """재무제표 본문 표는 연결/별도가 반드시 맞아야 한다 (코드 끝 5 = 별도). 주석은 둘 다 담으므로 통과.
+        [E15] 예전엔 점수로만 써서, 두 해 공통 표를 고를 때 별도 경보에 연결 표가 열렸음 (금양·SNT홀딩스)."""
         code = _role_code(role)
-        scope_ok = code[:2] not in STATEMENT_NAMES or (code.endswith("5") == (target.scope == "별도"))
-        kids = {c for p, c, _, _ in arcs[role]}
-        filled = sum(1 for c in kids if _value(facts_by, c, target, False) is not None)
-        return (scope_ok, filled)
+        return code[:2] not in STATEMENT_NAMES or (code.endswith("5") == (target.scope == "별도"))
 
-    roles = [r for r, rows in arcs.items() if any(c == concept for _, c, _, _ in rows)]
-    return sorted(roles, key=score, reverse=True)
+    def filled(role: str) -> int:
+        kids = {c for p, c, _, _ in arcs[role]}
+        return sum(1 for c in kids if _value(facts_by, c, target, False) is not None)
+
+    roles = [r for r, rows in arcs.items() if any(c == concept for _, c, _, _ in rows) and scope_ok(r)]
+    return sorted(roles, key=filled, reverse=True)
 
 
 def candidate_roles(zip_path: Path, factset: FactSet, concept: str, context_id: str) -> list[str]:
@@ -193,7 +213,8 @@ def table_for(zip_path: Path, factset: FactSet, concept: str, context_id: str, m
                 walk(c, depth + 1)
 
     walk(parent, 0)
-    out = [r for r in out if r.value is not None or r.flagged or children.get(r.concept)]   # 빈 행·빈 소제목 정리
+    # 빈 행·빈 소제목 정리 — 단 '기초' 행은 비어도 남긴다 (숨기면 롤포워드가 맞아 보일 수 있음, E15)
+    out = [r for r in out if r.value is not None or r.flagged or r.period_start or children.get(r.concept)]
     table = Table(role=_role_code(role), title=_title(role, _role_code(role), titles), rows=out, unit=target.unit)
     idx = next((i for i, r in enumerate(out) if r.flagged), 0)
     if len(out) > max_rows:                                    # 긴 표는 문제의 행 앞뒤만

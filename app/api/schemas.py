@@ -103,6 +103,7 @@ class ValidationResult(BaseModel):
     engine_version: str
     summary: dict[str, dict[str, int]] = Field(description="규칙별 일치·불일치·판단 불가 개수")
     skipped_rules: dict[str, str]
+    prior_status: str = Field("", description="전년도 공시: 사용 / DART 에 없음 / 받기·읽기 실패 / 요청 안 함 (빈 값 = 예전 결과)")
     findings: list[FindingOut] = Field(description="불일치 — 사람이 볼 것 (등급 오류 → 경고 → 참고 순)")
     undetermined: list[FindingOut] = Field(description="판단 불가 — 필요한 숫자가 없거나 하나로 정해지지 않음")
 

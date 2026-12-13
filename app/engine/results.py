@@ -74,6 +74,7 @@ class Report(BaseModel):
     created_at: str
     results: list[CheckResult]
     skipped_rules: dict[str, str] = {}      # 아직 실행하지 않은 규칙 → 이유 (예: X05 공시 2개 필요)
+    prior_status: str = ""                  # 전년도 공시: 사용 / DART 에 없음 / 받기·읽기 실패 / 요청 안 함 (파이프라인이 채움)
 
     @property
     def findings(self) -> list[CheckResult]:

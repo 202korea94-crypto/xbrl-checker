@@ -64,21 +64,45 @@ def _plain(d: Decimal) -> str:
     return f"{d:,.0f}" if d == d.to_integral_value() else f"{d:,f}".rstrip("0").rstrip(".")
 
 
-# 단위별 이름 — XBRL 의 unit 그대로 받아서 사람이 읽는 말로 (6-3: GS건설 지분율 90.0000 이 '원'으로 보였음)
-UNIT_NAMES = {"PURE": "비율", "SHARES": "주", "KRWEPS": "원/주"}
+UNKNOWN_UNIT = "?"          # 단위를 복원하지 못한 예전 결과 — 원화로 '가정'하지 않는다 (E15)
+
+# PURE(단위 없음)는 비율일 수도, 수량일 수도 있다 — 계정 이름으로 구분 (E15: LG전자 주식선택권 수량을 PURE 로 태깅)
+_RATIO_WORDS = ("Proportion", "Ratio", "Rate", "Percentage", "Percent", "Yield")
+_COUNT_WORDS = ("NumberOf", "Number", "Shares", "Quantity", "Count")
 
 
-def fmt(v: str | None, unit: str | None = "") -> str:
-    """값 + 단위. 원화(또는 단위 모름 = 예전 결과)만 백만 원으로 줄이고, 비율·주식 수·외화는 그대로 + 단위 이름.
-    작은 차이도 0 으로 뭉개지 않는다 (이삭엔지니어링 4만 원 차이가 '-0' 으로 보였음)."""
-    unit = (unit or "KRW").upper()
+def pure_kind(concept: str = "") -> str:
+    name = concept.split(":")[-1]
+    if any(w in name for w in _RATIO_WORDS):
+        return "비율"
+    if any(w in name for w in _COUNT_WORDS):
+        return "수량"
+    return "단위 없음"
+
+
+def unit_label(unit: str | None, concept: str = "") -> str:
+    """표 머리·값 옆에 붙일 단위 이름."""
+    unit = (unit or "").upper()
+    if unit == "PURE":
+        k = pure_kind(concept)
+        return {"비율": "비율", "수량": "수량 (원본 단위 PURE)"}.get(k, "단위 없음")
+    return {"SHARES": "주", "KRWEPS": "원/주", UNKNOWN_UNIT: "단위 미확인", "": "단위 미확인"}.get(unit, unit)
+
+
+def fmt(v: str | None, unit: str | None = "", concept: str = "") -> str:
+    """값 + 단위. 원화만 백만 원으로 줄이고, 비율·주식 수·외화는 그대로 + 단위 이름.
+    작은 차이도 0 으로 뭉개지 않는다 (이삭엔지니어링 4만 원 차이가 '-0' 으로 보였음).
+    단위가 비었거나 '?' 면 '단위 미확인' — 예전처럼 원화로 가정하지 않는다 (E15)."""
+    unit = (unit or "").upper()
     if v in (None, ""):
         return "–"
     if unit == "KRW":
         return money(v)
     d = Decimal(v)
+    if unit in ("", UNKNOWN_UNIT):
+        return f"{_plain(d)} (단위 미확인)"
     if unit == "PURE":
-        return f"{_plain(d)} (비율·단위 없음)"
+        return f"{_plain(d)} ({unit_label(unit, concept)})"
     if unit == "SHARES":
         return f"{_plain(d)}주"
     if unit == "KRWEPS":
@@ -108,11 +132,11 @@ def headline(f: dict) -> str:
     ev = f["evidence"][0] if f["evidence"] else {}
     label = ev.get("label") or ev.get("concept", "").split(":")[-1]
     roles = {e["role"]: e for e in f["evidence"]}
-    unit = f.get("unit") or ev.get("unit")
+    unit, c = f.get("unit") or ev.get("unit"), ev.get("concept", "")
     if "이번 공시" in roles and "전기 공시" in roles:
-        return (f"{label} — 이번 공시 {fmt(roles['이번 공시']['value'], roles['이번 공시'].get('unit'))}"
-                f" / 전년도 공시 {fmt(roles['전기 공시']['value'], roles['전기 공시'].get('unit'))}")
-    what = f"차이 {fmt(f['difference'], unit)}" if f.get("difference") else f"값 {fmt(ev.get('value'), unit)}"
+        return (f"{label} — 이번 공시 {fmt(roles['이번 공시']['value'], roles['이번 공시'].get('unit'), c)}"
+                f" / 전년도 공시 {fmt(roles['전기 공시']['value'], roles['전기 공시'].get('unit'), c)}")
+    what = f"차이 {fmt(f['difference'], unit, c)}" if f.get("difference") else f"값 {fmt(ev.get('value'), unit, c)}"
     return f"{label} — {what}"
 
 
@@ -131,8 +155,8 @@ def finding_rows(findings: list[dict]) -> list[dict]:
             "연결/별도": f["scope"], "기말": f["period_end"],
             "계정": ev.get("label") or ev.get("concept", ""),
             "모양": f.get("pattern") or "",
-            "금액": fmt(f["difference"], f.get("unit") or ev.get("unit")) if f.get("difference")
-                    else fmt(ev.get("value"), ev.get("unit")),
+            "금액": fmt(f["difference"], f.get("unit") or ev.get("unit"), ev.get("concept", "")) if f.get("difference")
+                    else fmt(ev.get("value"), ev.get("unit"), ev.get("concept", "")),
         })
     return sorted(rows, key=lambda r: (ORDER[r["_tone"]], r["규칙"], r["연결/별도"], r["기말"]))
 
@@ -150,10 +174,11 @@ def counts(result: dict) -> dict[str, int]:
 # ---- 5-2: 원래 표 모양 ----
 def table_unit(rows: list[dict], unit: str | None = "") -> tuple[int, str]:
     """표 전체를 백만 원으로 보여 줄 수 있으면 백만 원, 아니면 원 (표 안에서 단위를 섞지 않는다).
-    원화가 아니면 줄이지 않고 그 단위 이름 그대로 (비율·주·원/주·외화)."""
+    원화가 아니면 줄이지 않고 그 단위 이름 그대로 (비율·수량·주·원/주·외화). PURE 는 문제의 행 계정으로 구분."""
     unit = (unit or "KRW").upper()
     if unit != "KRW":
-        return 1, {"PURE": "비율 (단위 없음)", "SHARES": "주", "KRWEPS": "원/주"}.get(unit, unit)
+        flagged = next((r.get("concept", "") for r in rows if r.get("flagged")), "")
+        return 1, unit_label(unit, flagged)
     vals = [Decimal(r["value"]) for r in rows if r.get("value") not in (None, "")]
     if vals and all(v % 1_000_000 == 0 for v in vals):
         return 1_000_000, "백만 원"
@@ -179,7 +204,11 @@ def table_html(t: dict) -> str:
         shown = acct(r["value"], scale, r["negated"])
         mark = ' style="text-decoration:underline dotted"' if r["negated"] and r["value"] else ""
         label = ("&nbsp;" * 4 * r["depth"]) + esc(r["label"]) + (" (기초)" if r["period_start"] else "")
-        body.append(f'<tr style="{bg}"><td>{label}</td><td style="text-align:right">{acct(r["value"], scale)}</td>'
+        raw = acct(r["value"], scale)
+        if r["period_start"] and r["value"] in (None, ""):      # 기초금액을 공시에서 못 찾음 — 빈칸 대신 분명히 (E15)
+            bg, raw = f"background:{COLORS['사람']};", "확인 불가"
+            shown = "직전 기말 금액 없음"
+        body.append(f'<tr style="{bg}"><td>{label}</td><td style="text-align:right">{raw}</td>'
                     f'<td style="text-align:right"{mark}>{shown}</td></tr>')
     return (f'<div style="font-weight:600;margin:4px 0">{esc(t["which"])} · {esc(t["title"])}</div>'
             f'<div style="font-size:0.8rem;color:#5b6670;margin-bottom:4px">접수번호 {esc(t["rcept_no"])} · 단위 {unit}'

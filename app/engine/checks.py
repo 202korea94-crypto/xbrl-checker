@@ -38,7 +38,7 @@ from app.models import Fact, FactSet
 from app.rules.loader import Catalog
 from app.rules.schema import Equation, Rule, Term
 
-ENGINE_VERSION = "0.4.1"
+ENGINE_VERSION = "0.4.2"
 
 
 def _year_earlier(d: date) -> date:

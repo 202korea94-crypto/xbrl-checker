@@ -149,6 +149,7 @@ def test_watch_list_skips_already_checked_filings(tmp_path, monkeypatch):
     from app.models import FactSet as _FS, FilingRef as _FR
     rep = run(catalog(X01), _FS(filing=_FR(corp_code="1", corp_name="a", fiscal_year=2025, rcept_no=ORIGINAL,
                                           sha256="0" * 64), facts=[]))
+    rep.prior_status = "사용"
     store.save(StoredReport(report_id="0123456789ab", status="완료", corp="x", year=2025, with_prior=True,
                             created_at="", finished_at=None, result=main.to_result(rep)))
     app.dependency_overrides[get_store] = lambda: store

@@ -93,6 +93,32 @@ def get_store() -> ReportStore:
     return ReportStore()
 
 
+def restore_units(saved: StoredReport) -> StoredReport:
+    """예전(6-3 이전) 결과에는 근거 숫자의 단위가 없다 → 그 공시의 숫자 파일에서 접수번호·계정·컨텍스트로 복원.
+    파일이 없으면 '?'(단위 미확인) — 원화로 가정하지 않는다 (E15: LG전자 주식 수가 '-96,940원'으로 보였음)."""
+    if saved.result is None:
+        return saved
+    items = saved.result.findings + saved.result.undetermined
+    if all(e.unit for f in items for e in f.evidence):
+        return saved
+    cache: dict[str, dict[tuple[str, str], str] | None] = {}
+    this = saved.result.filing.rcept_no
+    for f in items:
+        for e in f.evidence:
+            if e.unit:
+                continue
+            rcept = e.rcept_no or this
+            if rcept not in cache:
+                found = locate(rcept)
+                cache[rcept] = ({(x.concept, x.context_id): x.unit for x in fact_store.load(found[1]).factset.facts}
+                                if found else None)
+            units = cache[rcept]
+            e.unit = (units or {}).get((e.concept, e.context_id), "?")
+        if not f.unit and f.evidence:
+            f.unit = f.evidence[0].unit
+    return saved
+
+
 def stored_from(job: Job) -> StoredReport:
     return StoredReport(report_id=job.job_id, status=job.status, corp=job.query, year=job.year,
                         with_prior=job.with_prior, created_at=job.created_at, finished_at=job.finished_at,
@@ -134,6 +160,7 @@ def to_result(report: Report) -> ValidationResult:
     return ValidationResult(filing=_filing(report.filing), prior_filing=_filing(report.prior_filing),
                             catalog_version=report.catalog_version, engine_version=report.engine_version,
                             summary=report.summary(), skipped_rules=report.skipped_rules,
+                            prior_status=report.prior_status,
                             findings=[_finding(r) for r in found], undetermined=[_finding(r) for r in undecided])
 
 
@@ -178,7 +205,7 @@ def get_report(report_id: str, store: StoreDep) -> StoredReport:
     saved = store.get(report_id)
     if saved is None:
         raise HTTPException(status_code=404, detail=f"결과 '{report_id}' 가 없습니다")
-    return saved
+    return restore_units(saved)
 
 
 @app.get("/reports/{report_id}/findings/{n}/tables", response_model=list[TableOut],
@@ -311,12 +338,15 @@ def make_digest(saved: StoredReport, ui_url: str = UI_URL) -> Digest:
 
 
 @app.get("/reports/{report_id}/digest", response_model=Digest, summary="메일에 붙일 요약 (n8n 용)",
-         responses={404: {"description": "없는 결과"}})
+         responses={404: {"description": "없는 결과"}, 409: {"description": "검사가 아직 진행 중"}})
 def report_digest(report_id: str, store: StoreDep, jobs: JobsDep) -> Digest:
     saved = store.get(report_id)
     job = jobs.jobs.get(report_id)
+    if saved is None and job is not None and job.status in ("대기", "진행"):
+        # 아직 끝나지 않음 — '없음(404)'이 아니라 '진행 중(409)'. n8n 은 이 공시를 건너뛰고, 다음 감시가 다시 잡는다 [E15]
+        raise HTTPException(status_code=409, detail=f"검사가 아직 {job.status} 중입니다 (단계: {job.step or '-'})")
     if saved is None and job is not None and job.status in ("완료", "실패"):
         saved = stored_from(job)          # 끝난 직후 파일 저장 전의 아주 짧은 틈 — 메모리의 결과로 만든다
     if saved is None:
         raise HTTPException(status_code=404, detail=f"결과 '{report_id}' 가 없습니다")
-    return make_digest(saved)
+    return make_digest(restore_units(saved))

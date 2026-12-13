@@ -36,7 +36,16 @@ Step = Callable[[str], None]          # 진행 단계 알림 ("받기", "읽기"
 
 
 class PipelineError(Exception):
-    """사람에게 보여 줄 수 있는 실패 (인증키 없음, 공시 없음, Arelle 실패 등). 키·주소는 넣지 않는다."""
+    """사람에게 보여 줄 수 있는 실패 (인증키 없음, 공시 없음, Arelle 실패 등). 키·주소는 넣지 않는다.
+    absent=True 는 'DART 에 그 공시가 정말 없음'(신규 상장 등) — 다시 해도 같은 결과. False 는 받기·읽기 실패(재시도 대상)."""
+
+    def __init__(self, message: str, absent: bool = False):
+        super().__init__(message)
+        self.absent = absent
+
+
+# 전년도 공시 상태 [E15] — 감시가 '검사 완료'로 셀 수 있는지 가르는 기준
+PRIOR_USED, PRIOR_ABSENT, PRIOR_FAILED, PRIOR_OFF = "사용", "DART 에 없음", "받기·읽기 실패", "요청 안 함"
 
 
 @dataclass
@@ -75,7 +84,9 @@ def default_fetcher(query: str, year: int, rcept_no: str | None = None) -> Path:
         raise PipelineError("DART 인증키가 없어 새 공시를 받을 수 없습니다 (.env 의 DART_API_KEY). 이미 받은 공시만 검사 가능")
     try:
         meta = fetch(query, year, rcept_no=rcept_no)
-    except (DartError, ValueError) as e:
+    except DartError as e:
+        raise PipelineError(str(e), absent=(e.status == "013")) from None    # 013 = 조회된 공시 없음
+    except ValueError as e:
         raise PipelineError(str(e)) from None
     return settings.raw_dir / meta["zip_file"]
 
@@ -154,16 +165,20 @@ class Pipeline:
             raise PipelineError(f"요청한 접수번호 {rcept_no} 가 아닌 {cur.factset.filing.rcept_no} 를 읽었습니다")
         check_identity(query, year, cur.zip_path, cur.factset)
         notes = list(cur.notes)
-        prior = None
+        prior, prior_status = None, PRIOR_OFF
         if with_prior:
             try:
                 p = self.prepare(cur.factset.filing.corp_code, year - 1, refresh, step)
-                prior = p.factset
+                prior, prior_status = p.factset, PRIOR_USED
                 notes += [f"전년도: {n}" for n in p.notes]
             except PipelineError as e:
-                notes.append(f"전년도({year - 1}) 공시 없이 검사 — X05·X09 실행 안 함: {e}")
+                # DART 에 정말 없으면(신규 상장 등) 그대로 끝, 받기·읽기 실패면 '실패'로 남겨 감시가 다시 시도하게 [E15]
+                prior_status = PRIOR_ABSENT if e.absent else PRIOR_FAILED
+                notes.append(f"전년도({year - 1}) 공시 없이 검사 ({prior_status}) — X05·X09 실행 안 함: {e}")
         step("검사")
-        return run(self.catalog, cur.factset, prior=prior), notes
+        report = run(self.catalog, cur.factset, prior=prior)
+        report.prior_status = prior_status
+        return report, notes
 
 
 def locate(rcept_no: str, raw_dir: Path | None = None, facts_dir: Path = FACTS_DIR) -> tuple[Path, Path] | None:

@@ -28,9 +28,9 @@ def test_tone_puts_strong_patterns_first():
 def test_todo_and_headline():
     assert "어느 해가 틀렸는지" in todo(F(rule="X09", pattern="부호 반대")) and "부호" in todo(F())
     two = F(rule="X09", ev=[{"role": "이번 공시", "concept": "c", "label": "자기주식의 취득", "value": "1811775000000",
-                             "period": "", "context_id": "", "rcept_no": "A"},
+                             "period": "", "context_id": "", "rcept_no": "A", "unit": "KRW"},
                             {"role": "전기 공시", "concept": "c", "label": "자기주식의 취득", "value": "-1811775000000",
-                             "period": "", "context_id": "", "rcept_no": "B"}])
+                             "period": "", "context_id": "", "rcept_no": "B", "unit": "KRW"}])
     assert headline(two) == "자기주식의 취득 — 이번 공시 1,811,775백만 원 / 전년도 공시 -1,811,775백만 원"
     assert members("CFY2025_ifrs-full_ConsolidatedMember_ifrs-full_ConstructionInProgressMember") == ["ConstructionInProgressMember"]
 
@@ -58,13 +58,14 @@ from ui.view import fmt, table_unit  # noqa: E402
 
 def test_units_are_not_all_won():
     """GS건설 지분율 90.0000 이 '원'으로, LG전자 주식선택권 수량이 '-0' 으로 보였던 문제."""
-    assert fmt("90.0000", "PURE") == "90 (비율·단위 없음)"
-    assert fmt("0.5234", "PURE") == "0.5234 (비율·단위 없음)"
+    assert fmt("90.0000", "PURE", "ifrs-full:ProportionOfOwnershipInterestInSubsidiary") == "90 (비율)"
+    assert fmt("0.5234", "PURE", "ifrs-full:ProportionOfOwnershipInterestInSubsidiary") == "0.5234 (비율)"
     assert fmt("-96940", "SHARES") == "-96,940주"
     assert fmt("361", "KRWEPS") == "361원/주"
     assert fmt("43794", "USD") == "43,794 USD"
     assert fmt("-1811775000000", "KRW") == "-1,811,775백만 원"
-    assert fmt("-1811775000000", "") == "-1,811,775백만 원"          # 단위 없는 예전 결과 = 원화로 간주
+    assert fmt("-1811775000000", "") == "-1,811,775,000,000 (단위 미확인)"   # 복원 못 한 예전 결과 — 원화로 가정 안 함 (E15)
+    assert fmt("-96940", "?") == "-96,940 (단위 미확인)"
 
 
 def test_small_difference_is_not_rounded_to_zero():
@@ -78,6 +79,15 @@ def test_small_difference_is_not_rounded_to_zero():
 
 def test_table_unit_follows_the_column_unit():
     rows = [{"value": "900000"}, {"value": "52"}]
-    assert table_unit(rows, "PURE") == (1, "비율 (단위 없음)")
+    assert table_unit(rows, "PURE") == (1, "단위 없음")
+    assert table_unit([{"value": "90", "flagged": True, "concept": "ifrs-full:ProportionOfOwnershipInterestInSubsidiary"}],
+                      "PURE") == (1, "비율")
     assert table_unit(rows, "SHARES") == (1, "주")
     assert table_unit([{"value": "3000000"}], "KRW") == (1_000_000, "백만 원")
+
+
+def test_pure_is_ratio_or_count_by_concept():
+    """[E15-3] LG전자는 주식선택권 '수량'을 PURE 로 태깅 — PURE 를 모두 비율로 읽으면 안 됨."""
+    assert fmt("-96940", "PURE", "ifrs-full:NumberOfShareOptionsForfeitedInSharebasedPaymentArrangement") \
+        == "-96,940 (수량 (원본 단위 PURE))"
+    assert fmt("3", "PURE", "entity:Something") == "3 (단위 없음)"

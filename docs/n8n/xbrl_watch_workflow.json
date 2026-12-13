@@ -152,7 +152,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1320,
+        1540,
         100
       ],
       "parameters": {
@@ -169,7 +169,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
       "position": [
-        1540,
+        1760,
         100
       ],
       "parameters": {
@@ -201,7 +201,7 @@
       "type": "n8n-nodes-base.emailSend",
       "typeVersion": 2.1,
       "position": [
-        1760,
+        1980,
         0
       ],
       "parameters": {
@@ -210,6 +210,37 @@
         "subject": "={{ $json.subject }}",
         "emailFormat": "html",
         "html": "={{ $json.html }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "n10",
+      "name": "끝났나?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c3",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "완료",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        },
         "options": {}
       }
     }
@@ -275,7 +306,7 @@
       "main": [
         [
           {
-            "node": "4. 메일 요약 받기",
+            "node": "끝났나?",
             "type": "main",
             "index": 0
           }
@@ -313,6 +344,24 @@
     },
     "5. 메일 보내기": {
       "main": [
+        [
+          {
+            "node": "한 건씩",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "끝났나?": {
+      "main": [
+        [
+          {
+            "node": "4. 메일 요약 받기",
+            "type": "main",
+            "index": 0
+          }
+        ],
         [
           {
             "node": "한 건씩",

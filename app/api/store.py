@@ -112,6 +112,8 @@ class ReportStore:
                 r = StoredReport.model_validate_json(path.read_text(encoding="utf-8"))
             except ValueError:
                 continue
-            if r.status == "완료" and r.result and (r.with_prior or not with_prior):
+            # 전년도까지 요구하면: 전년도를 실제로 썼거나, DART 에 정말 없을 때만 '완료'. 받기·읽기 실패는 다시 시도 [E15]
+            prior_ok = r.with_prior and r.result is not None and r.result.prior_status in ("사용", "DART 에 없음")
+            if r.status == "완료" and r.result and (prior_ok or not with_prior):
                 out.add(r.result.filing.rcept_no)
         return out

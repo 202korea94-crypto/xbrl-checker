@@ -168,3 +168,123 @@ def test_swap_needs_same_unit():
     old = filing(2024, fact("Cash", 3000, period=inst(E24)), fact("Shares", 9000, period=inst(E24), unit="shares"))
     pats = {r.equation.split(" ")[0]: r.pattern for r in run(catalog(X09), cur, prior=old).findings}
     assert "행 뒤바뀜" not in pats.values()
+
+
+# ---- E15: 사용자 적대적 검토 4차 (근거 화면·자동화) ----
+import zipfile  # noqa: E402
+
+from app.sources.presentation import candidate_roles, table_for  # noqa: E402
+
+LNK = 'xmlns:link="http://www.xbrl.org/2003/linkbase" xmlns:xlink="http://www.w3.org/1999/xlink"'
+
+
+def _zip(path, links):
+    """links: [(role 코드, 부모, [(자식, preferredLabel)])] 로 표시 링크베이스만 있는 가짜 공시."""
+    body = ""
+    for code, parent, kids in links:
+        role = f"http://dart.fss.or.kr/role/ifrs/dart_2024-06-30_role-{code}"
+        body += (f'<link:presentationLink xlink:role="{role}">'
+                 f'<link:loc xlink:label="p" xlink:href="x.xsd#ifrs-full_{parent}"/>')
+        for i, (kid, pl) in enumerate(kids):
+            body += (f'<link:loc xlink:label="k{i}" xlink:href="x.xsd#ifrs-full_{kid}"/>'
+                     f'<link:presentationArc xlink:from="p" xlink:to="k{i}" order="{i}"'
+                     + (f' preferredLabel="{pl}"' if pl else "") + "/>")
+        body += "</link:presentationLink>"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("e_pre.xml", f"<link:linkbase {LNK}>{body}</link:linkbase>")
+        z.writestr("e_lab-ko.xml", f"<link:linkbase {LNK}/>"), z.writestr("e.xsd", f"<schema {LNK}/>")
+
+
+START = "http://www.xbrl.org/2003/role/periodStartLabel"
+
+
+def test_opening_balance_of_instant_item_is_prior_year_end_not_closing(tmp_path):
+    """[E15-1] 금양 재무활동 부채: 기초 480,918 / 기말 580,789 인데 기초 자리에 기말이 그대로 보였음."""
+    _zip(tmp_path / "a.zip", [("D822380", "LiabilitiesArisingFromFinancingActivitiesAbstract",
+                               [("LiabilitiesArisingFromFinancingActivities", START),
+                                ("LiabilitiesArisingFromFinancingActivities", "")])])
+    L = "LiabilitiesArisingFromFinancingActivities"
+    fs = factset(fact("Assets", 9 * M), fact("Assets", 9 * M, period=inst(E24)),
+                 fact(L, 580_789 * M), fact(L, 480_918 * M, period=inst(E24)))
+    t = table_for(tmp_path / "a.zip", fs, f"ifrs-full:{L}", fs.facts[2].context_id)
+    assert [(r.period_start, r.value) for r in t.rows] == [(True, str(480_918 * M)), (False, str(580_789 * M))]
+    # 전기말 금액이 공시에 없으면 기말을 빌려 오지 않고 비워 둠 (행은 남김 → 화면에 '확인 불가')
+    fs2 = factset(fact("Assets", 9 * M), fact("Assets", 9 * M, period=inst(E24)), fact(L, 580_789 * M))
+    t2 = table_for(tmp_path / "a.zip", fs2, f"ifrs-full:{L}", fs2.facts[2].context_id)
+    assert [(r.period_start, r.value) for r in t2.rows] == [(True, None), (False, str(580_789 * M))]
+
+
+def test_separate_alert_never_opens_consolidated_statement(tmp_path):
+    """[E15-2] 금양 별도 이연법인세부채 경보에 연결 재무상태표가 열렸음 — 본문 표는 연결/별도가 반드시 맞아야."""
+    _zip(tmp_path / "a.zip", [("D210000", "StatementOfFinancialPositionAbstract", [("DeferredTaxLiabilities", "")]),
+                              ("D210005", "StatementOfFinancialPositionAbstract", [("DeferredTaxLiabilities", "")]),
+                              ("D838000", "DeferredTaxAbstract", [("DeferredTaxLiabilities", "")])])
+    sep = fact("DeferredTaxLiabilities", 5 * M, scope="별도")
+    fs = factset(sep)
+    assert "D210000" not in candidate_roles(tmp_path / "a.zip", fs, sep.concept, sep.context_id)
+    assert table_for(tmp_path / "a.zip", fs, sep.concept, sep.context_id, role_code="D210000").role != "D210000"
+
+
+def test_old_result_units_are_restored_or_marked_unknown(tmp_path, monkeypatch):
+    """[E15-4] 단위가 없던 예전 결과를 불러오면 '-96,940원' — 숫자 파일에서 복원하고, 못 하면 '?'(미확인)."""
+    import app.api.main as main
+    from app.api.schemas import EvidenceOut, FilingOut, FindingOut, ValidationResult
+    ev = lambda r: EvidenceOut(role="값", concept="ifrs-full:NumberOfShareOptionsExercisedInSharebasedPaymentArrangement",  # noqa: E731
+                               label="", value="-96940", period="", context_id="C1", rcept_no=r)
+    res = ValidationResult(filing=FilingOut(corp_code="1", corp_name="a", fiscal_year=2025, rcept_no="20260706000276",
+                                            sha256="0" * 64), prior_filing=None, catalog_version="", engine_version="",
+                           summary={}, skipped_rules={}, undetermined=[],
+                           findings=[FindingOut(rule_id="X11", rule_name="", severity="경고", status="불일치", scope="연결",
+                                                period_end="2024-12-31", equation="", note="", reason="",
+                                                evidence=[ev("20260706000276")]),
+                                     FindingOut(rule_id="X11", rule_name="", severity="경고", status="불일치", scope="연결",
+                                                period_end="2024-12-31", equation="", note="", reason="",
+                                                evidence=[ev("20990101000000")])])
+    facts_file = tmp_path / "f.facts.json"
+    fs = factset(fact("NumberOfShareOptionsExercisedInSharebasedPaymentArrangement", -96940, unit="PURE"))
+    fs.facts[0] = fs.facts[0].model_copy(update={"context_id": "C1"})
+    fact_store.save(fs, {}, facts_file, "test")
+    monkeypatch.setattr(main, "locate", lambda r: (tmp_path / "x.zip", facts_file) if r == "20260706000276" else None)
+    saved = main.restore_units(StoredReport(report_id="0123456789ab", status="완료", corp="066570", year=2025,
+                                            with_prior=True, created_at="", finished_at=None, result=res))
+    assert [f.unit for f in saved.result.findings] == ["PURE", "?"]
+
+
+def test_prior_year_download_failure_is_retried_but_true_absence_is_not(tmp_path):
+    """[E15-5] 전년도 받기 실패로 X05·X09 를 건너뛴 검사가 '완료'로 감시에서 빠지면 탐지 누락 (삼성전자 X09 2건).
+    DART 에 정말 없는 경우(신규 상장)만 완료로 센다."""
+    raw, facts = tmp_path / "raw", tmp_path / "facts"
+    _stored(raw, facts, SS, 2025, "20260310002820")
+
+    def fails(q, y, rcept_no=None):
+        raise PipelineError("통신 실패")
+
+    def absent(q, y, rcept_no=None):
+        raise PipelineError("[DART 013] 없음", absent=True)
+
+    for fetcher, expected in ((fails, "받기·읽기 실패"), (absent, "DART 에 없음")):
+        rep, _ = Pipeline(catalog(X01), fetcher=fetcher, builder=_never, raw_dir=raw, facts_dir=facts) \
+            .validate("005930", 2025, with_prior=True)
+        assert rep.prior_status == expected
+        from app.api.main import to_result
+        store = ReportStore(tmp_path / expected.replace(" ", ""))
+        store.save(StoredReport(report_id="0123456789ab", status="완료", corp="005930", year=2025, with_prior=True,
+                                created_at="", finished_at=None, result=to_result(rep)))
+        assert (store.checked_rcept_nos(with_prior=True) == {"20260310002820"}) == (expected == "DART 에 없음")
+
+
+def test_digest_of_running_job_says_in_progress_not_missing(tmp_path):
+    """[E15-6] 대기 시간 초과 후 요약을 부르면 404 — '없음'이 아니라 '진행 중'(409)이어야 n8n 이 건너뛰고 다음에 다시 잡음."""
+    from fastapi.testclient import TestClient
+    from app.api.jobs import Job, JobQueue
+    from app.api.main import app, get_jobs, get_store
+    jobs = JobQueue(None)
+    jobs.jobs["0123456789ab"] = Job(job_id="0123456789ab", query="005930", year=2025, with_prior=True, refresh=False,
+                                    created_at="", status="진행", step="읽기")
+    app.dependency_overrides[get_jobs] = lambda: jobs
+    app.dependency_overrides[get_store] = lambda: ReportStore(tmp_path)
+    try:
+        r = TestClient(app).get("/reports/0123456789ab/digest")
+        assert r.status_code == 409 and "진행" in r.json()["detail"]
+    finally:
+        app.dependency_overrides.clear()

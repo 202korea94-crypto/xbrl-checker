@@ -198,7 +198,7 @@ else:
             st.caption(f"표를 불러오지 못함: {e}")
 
         ev = pd.DataFrame([{
-            "역할": e["role"], "계정": e.get("label") or e["concept"], "값": fmt(e["value"], e.get("unit")), "기간": e["period"],
+            "역할": e["role"], "계정": e.get("label") or e["concept"], "값": fmt(e["value"], e.get("unit"), e.get("concept", "")), "기간": e["period"],
             "조건(표의 행·열 단서)": ", ".join(members(e["context_id"])) or "없음 (본문)",
             "접수번호": e.get("rcept_no") or f0["rcept_no"],
         } for e in f["evidence"]])
