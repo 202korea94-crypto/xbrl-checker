@@ -88,7 +88,9 @@ def main(argv=None) -> int:
         k["high 정답 R2"] += r["conf"] == "high" and r["ok"] and r["R2"]
 
     pct = lambda a, b: f"{a / b:.0%}" if b else "-"
-    run = next(iter(sorted((OUT / "ai_runs").glob(f"{g}_*.json"))), None)
+    # 이 지침서 버전의 실행 기록 중 가장 최근 것 (이름순 첫 파일을 읽으면 옛 버전 v1 의 비용이 나왔다 — 검토 에이전트가 찾음, E24)
+    runs = sorted((OUT / "ai_runs").glob(f"{g}_{spec.prompt_version}_*.json"), key=lambda p: p.stat().st_mtime)
+    run = runs[-1] if runs else None
     usage = json.loads(run.read_text(encoding="utf-8")).get("usage", {}) if run else {}
     print(f"[{g}] {spec.name} {n}칸 · AI 확신 high 자동 통과: {'예' if spec.trust_high else '아니오 (개발용에서 확신이 검증되지 않음)'} ·  (이월 {k['이월']} · AI {n - k['이월']})\n")
     p1 = lambda a, b: f"{a / b:.1%}" if b else "-"
