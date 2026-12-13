@@ -19,3 +19,6 @@ __pycache__/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Claude Code 개인 설정 (공유 규칙은 .claude/settings.json·CLAUDE.md 로 커밋)
+.claude/settings.local.json
