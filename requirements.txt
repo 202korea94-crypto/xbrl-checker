@@ -22,3 +22,6 @@ uvicorn[standard]>=0.30
 
 # 5-1: 검토자용 결과 화면 (JET 과 같은 Streamlit) — 화면은 창구(API)만 부르고 검사 엔진은 직접 쓰지 않음
 streamlit>=1.40
+
+# 7-3: 태깅 추천기의 AI 선택 단계 — 후보 중 고르기만 (구조화 JSON 출력)
+openai>=1.40

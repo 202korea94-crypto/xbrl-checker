@@ -27,11 +27,18 @@ class Settings(BaseSettings):
     # SecretStr: print 하거나 로그에 찍혀도 '**********' 로만 보인다 → 실수로 키가 화면·로그에 새는 것 방지
     dart_api_key: SecretStr | None = None
 
+    # 7-3 태깅 추천기의 AI 선택 단계 (OpenAI). 모델은 날짜 붙은 이름으로 고정 → 같은 실험을 다시 돌려도 같은 모델
+    openai_api_key: SecretStr | None = None
+    openai_model: str = "gpt-5.4-mini-2026-03-17"
+
     # 받아 온 원본(DART zip)을 두는 곳. data/ 는 .gitignore 로 저장소에 안 올라감
     raw_dir: Path = ROOT / "data" / "raw"
 
     def has_dart_key(self) -> bool:
         return self.dart_api_key is not None and self.dart_api_key.get_secret_value().strip() != ""
+
+    def has_openai_key(self) -> bool:
+        return self.openai_api_key is not None and self.openai_api_key.get_secret_value().strip() != ""
 
 
 def get_settings() -> Settings:
@@ -44,3 +51,4 @@ if __name__ == "__main__":
     print(f"프로젝트 폴더: {ROOT}")
     print(f"원본 저장 폴더: {s.raw_dir}")
     print(f"DART 키: {'설정됨' if s.has_dart_key() else '없음 — .env 파일에 DART_API_KEY=... 를 넣으세요'}")
+    print(f"OpenAI 키: {'설정됨' if s.has_openai_key() else '없음 — .env 파일에 OPENAI_API_KEY=... 를 넣으세요'} · 모델 {s.openai_model}")

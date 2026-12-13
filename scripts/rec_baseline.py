@@ -82,6 +82,9 @@ def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "lexicon_sources.json").write_text(json.dumps({"sources": lex.sources, "concepts": len(lex.concepts),
                                                           "members": len(lex.members)}, ensure_ascii=False), encoding="utf-8")
+    # 7-3 AI 입력용: 후보 요소·구성원마다 '여러 회사가 붙인 이름들' (짧은 것부터 6개). 사전과 똑같이 개발용으로만 만든 것
+    names = {q: {"names": sorted(n, key=lambda t: (len(t), t))[:6]} for q, n in {**lex.concepts, **lex.members}.items()}
+    (OUT / "candidates.json").write_text(json.dumps(names, ensure_ascii=False), encoding="utf-8")
     per, groups = [], defaultdict(Counter)
     with (OUT / "cells.jsonl").open("w", encoding="utf-8") as fh:
         for r in rows:
