@@ -1,0 +1,216 @@
+{
+ "version": "2026-12-13",
+ "note": "7-2a 실험 대상 고정. 데이터를 더 받아도 이 목록·접수번호로만 측정 → 이전 실험 재현. 개발용 5개사는 결과를 보기 전에 정함. prior_status: 전년 이 표 태깅 있음 / 없음(첫 도입) / 전년도 미확보(판단 불가 — 첫 도입으로 세지 않음).",
+ "filings": [
+  {
+   "corp_code": "00106119",
+   "corp_name": "금양",
+   "group": "개발",
+   "rcept_2025": "20260608000226",
+   "rcept_2024": "20250321001823",
+   "prior_status": "전년 이 표 태깅 있음",
+   "ppe_cells": 160,
+   "prior_ppe_cells": 274
+  },
+  {
+   "corp_code": "00120030",
+   "corp_name": "GS건설",
+   "group": "평가",
+   "rcept_2025": "20260701000624",
+   "rcept_2024": "20250325001066",
+   "prior_status": "전년 이 표 태깅 있음",
+   "ppe_cells": 177,
+   "prior_ppe_cells": 177
+  },
+  {
+   "corp_code": "00121570",
+   "corp_name": "문배철강",
+   "group": "개발",
+   "rcept_2025": "20260319000530",
+   "rcept_2024": "20250708000057",
+   "prior_status": "전년 이 표 태깅 없음 (첫 도입)",
+   "ppe_cells": 115,
+   "prior_ppe_cells": 0
+  },
+  {
+   "corp_code": "00126380",
+   "corp_name": "삼성전자",
+   "group": "개발",
+   "rcept_2025": "20260310002820",
+   "rcept_2024": "20250311001085",
+   "prior_status": "전년 이 표 태깅 있음",
+   "ppe_cells": 87,
+   "prior_ppe_cells": 87
+  },
+  {
+   "corp_code": "00129989",
+   "corp_name": "코스모신소재",
+   "group": "개발",
+   "rcept_2025": "20260602000342",
+   "rcept_2024": "20250314000812",
+   "prior_status": "전년 이 표 태깅 있음",
+   "ppe_cells": 80,
+   "prior_ppe_cells": 77
+  },
+  {
+   "corp_code": "00138701",
+   "corp_name": "아세아",
+   "group": "평가",
+   "rcept_2025": "20260326000458",
+   "rcept_2024": "20250312000788",
+   "prior_status": "전년 이 표 태깅 없음 (첫 도입)",
+   "ppe_cells": 114,
+   "prior_ppe_cells": 0
+  },
+  {
+   "corp_code": "00160302",
+   "corp_name": "코스모화학",
+   "group": "평가",
+   "rcept_2025": "20260602000269",
+   "rcept_2024": "20250318000926",
+   "prior_status": "전년 이 표 태깅 없음 (첫 도입)",
+   "ppe_cells": 56,
+   "prior_ppe_cells": 0
+  },
+  {
+   "corp_code": "00164779",
+   "corp_name": "SK하이닉스",
+   "group": "평가",
+   "rcept_2025": "20260317000635",
+   "rcept_2024": null,
+   "prior_status": "전년도 미확보",
+   "ppe_cells": 135,
+   "prior_ppe_cells": null
+  },
+  {
+   "corp_code": "00186717",
+   "corp_name": "태양",
+   "group": "개발",
+   "rcept_2025": "20260319000357",
+   "rcept_2024": "20250311000593",
+   "prior_status": "전년 이 표 태깅 없음 (첫 도입)",
+   "ppe_cells": 90,
+   "prior_ppe_cells": 0
+  },
+  {
+   "corp_code": "00225159",
+   "corp_name": "SNT홀딩스",
+   "group": "평가",
+   "rcept_2025": "20260402003712",
+   "rcept_2024": "20250220001567",
+   "prior_status": "전년 이 표 태깅 없음 (첫 도입)",
+   "ppe_cells": 93,
+   "prior_ppe_cells": 0
+  },
+  {
+   "corp_code": "00228536",
+   "corp_name": "현대에버다임",
+   "group": "평가",
+   "rcept_2025": "20260608000442",
+   "rcept_2024": "20250311001079",
+   "prior_status": "전년 이 표 태깅 없음 (첫 도입)",
+   "ppe_cells": 114,
+   "prior_ppe_cells": 0
+  },
+  {
+   "corp_code": "00401731",
+   "corp_name": "LG전자",
+   "group": "평가",
+   "rcept_2025": "20260706000276",
+   "rcept_2024": null,
+   "prior_status": "전년도 미확보",
+   "ppe_cells": 209,
+   "prior_ppe_cells": null
+  },
+  {
+   "corp_code": "00449254",
+   "corp_name": "쎄트렉아이",
+   "group": "평가",
+   "rcept_2025": "20260406004277",
+   "rcept_2024": "20250317000607",
+   "prior_status": "전년 이 표 태깅 없음 (첫 도입)",
+   "ppe_cells": 145,
+   "prior_ppe_cells": 0
+  },
+  {
+   "corp_code": "00480783",
+   "corp_name": "상신이디피",
+   "group": "평가",
+   "rcept_2025": "20260602000490",
+   "rcept_2024": "20250331002207",
+   "prior_status": "전년 이 표 태깅 없음 (첫 도입)",
+   "ppe_cells": 99,
+   "prior_ppe_cells": 0
+  },
+  {
+   "corp_code": "00536541",
+   "corp_name": "에코프로",
+   "group": "평가",
+   "rcept_2025": "20260318001612",
+   "rcept_2024": null,
+   "prior_status": "전년도 미확보",
+   "ppe_cells": 80,
+   "prior_ppe_cells": null
+  },
+  {
+   "corp_code": "00544452",
+   "corp_name": "이리츠코크렙",
+   "group": "평가",
+   "rcept_2025": "20260608000343",
+   "rcept_2024": "20250317000839",
+   "prior_status": "전년 이 표 태깅 없음 (첫 도입)",
+   "ppe_cells": 0,
+   "prior_ppe_cells": 0
+  },
+  {
+   "corp_code": "00604426",
+   "corp_name": "인터로조",
+   "group": "평가",
+   "rcept_2025": "20260615000326",
+   "rcept_2024": "20250331003623",
+   "prior_status": "전년 이 표 태깅 없음 (첫 도입)",
+   "ppe_cells": 54,
+   "prior_ppe_cells": 0
+  },
+  {
+   "corp_code": "00871833",
+   "corp_name": "에스티팜",
+   "group": "평가",
+   "rcept_2025": "20260602000343",
+   "rcept_2024": "20250814002070",
+   "prior_status": "전년 이 표 태깅 있음",
+   "ppe_cells": 77,
+   "prior_ppe_cells": 77
+  },
+  {
+   "corp_code": "01135640",
+   "corp_name": "이삭엔지니어링",
+   "group": "평가",
+   "rcept_2025": "20260323001123",
+   "rcept_2024": null,
+   "prior_status": "전년도 미확보",
+   "ppe_cells": 0,
+   "prior_ppe_cells": null
+  },
+  {
+   "corp_code": "01274329",
+   "corp_name": "성일하이텍",
+   "group": "평가",
+   "rcept_2025": "20260602000219",
+   "rcept_2024": "20250327001024",
+   "prior_status": "전년 이 표 태깅 있음",
+   "ppe_cells": 119,
+   "prior_ppe_cells": 111
+  },
+  {
+   "corp_code": "01524093",
+   "corp_name": "DL이앤씨",
+   "group": "평가",
+   "rcept_2025": "20260814003447",
+   "rcept_2024": "20250814001988",
+   "prior_status": "전년 이 표 태깅 있음",
+   "ppe_cells": 130,
+   "prior_ppe_cells": 91
+  }
+ ]
+}
