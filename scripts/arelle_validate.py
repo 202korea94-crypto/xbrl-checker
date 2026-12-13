@@ -28,7 +28,8 @@ def validate(zip_path: Path, cache_dir: Path) -> dict:
     keep = [m for m in msgs if m.get("levelname") in ("ERROR", "WARNING", "INCONSISTENCY")]
     calc = [m for m in keep if "calc" in str(m.get("messageCode", "")).lower()]
     return {"zip": zip_path.name, "codes": Counter(str(m.get("messageCode")) for m in keep),
-            "calc": [{"code": m.get("messageCode"), "msg": str(m.get("msg", ""))[:400]} for m in calc]}
+            # 메시지를 자르지 않는다: 계정·Context 는 메시지 끝에 있어서, 400자로 자르던 첫 버전은 긴 경보를 집계에서 빠뜨렸다 (E21)
+            "calc": [{"code": m.get("messageCode"), "msg": str(m.get("msg", ""))} for m in calc]}
 
 
 if __name__ == "__main__":

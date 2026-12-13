@@ -55,6 +55,7 @@ def main(argv=None) -> int:
                      "gold_dims_list": gold_dims,
                      "ok": right(concept, c["gold_concept"]) and len(dims) == len(gold_dims)
                      and all(right(p, q) for p, q in zip(dims, gold_dims)),
+                     "exact": concept == c["gold_concept"] and list(dims) == gold_dims,     # 제출된 태그와 완전히 같음
                      "b0_ok": c["source"] == "이월" and c["b1"] == c["gold_concept"] and c["b1_dims"] == gold_dims,
                      "b1_ok": c["b1"] == c["gold_concept"] and c["b1_dims"] == gold_dims})
     dup = duplicate_tags(rows, "rec_concept", "rec_dims")
@@ -67,7 +68,9 @@ def main(argv=None) -> int:
     n = len(rows)
     k = Counter()
     for r in rows:
-        k["B0"] += r["b0_ok"]; k["B1"] += r["b1_ok"]; k["AI"] += r["ok"]
+        k["B0"] += r["b0_ok"]; k["B1"] += r["b1_ok"]; k["AI"] += r["ok"]; k["AI 정확"] += r["exact"]
+        if r["conf"] != "이월":
+            k["AI칸"] += 1; k["AI칸 정확"] += r["exact"]; k["AI칸 확장포함"] += r["ok"]; k["AI칸 B1"] += r["b1_ok"]
         k["이월"] += r["conf"] == "이월"
         k["사람"] += r["human"]; k["사람 오답"] += r["human"] and not r["ok"]
         auto = not r["human"]
@@ -83,8 +86,14 @@ def main(argv=None) -> int:
     run = next(iter(sorted((OUT / "ai_runs").glob(f"{g}_*.json"))), None)
     usage = json.loads(run.read_text(encoding="utf-8")).get("usage", {}) if run else {}
     print(f"[{g}] 유형자산 변동표 {n}칸 (이월 {k['이월']} · AI {n - k['이월']})\n")
-    print("| 방식 | 최종 정확도 (확장 판단 포함) |\n|---|---|")
-    print(f"| B0 이월만 | {pct(k['B0'], n)} |\n| B1 이월 + 검색 1위 | {pct(k['B1'], n)} |\n| **이월 + AI** | **{pct(k['AI'], n)}** |\n")
+    p1 = lambda a, b: f"{a / b:.1%}" if b else "-"
+    print("정확도 두 가지 — ① 정확 일치: 요소·구성원이 회사가 제출한 태그와 완전히 같음 /"
+          " ② 확장 판단 포함: 정답이 회사 확장요소·확장구성원인 칸은 '확장 필요'라고 하면 맞음 (어떤 확장을 만들지는 사람 몫)")
+    print("| 방식 | ① 정확 일치 | ② 확장 판단 포함 |\n|---|---|---|")
+    print(f"| B0 이월만 | {p1(k['B0'], n)} | {p1(k['B0'], n)} |\n| B1 이월 + 검색 1위 | {p1(k['B1'], n)} | {p1(k['B1'], n)} |"
+          f"\n| **이월 + AI** | **{p1(k['AI 정확'], n)}** | **{p1(k['AI'], n)}** |")
+    print(f"(B0·B1 은 '확장 필요'라고 말하지 못하므로 ①=②)  AI 가 판단한 {k['AI칸']}칸만: ① {p1(k['AI칸 정확'], k['AI칸'])}"
+          f" · ② {p1(k['AI칸 확장포함'], k['AI칸'])} · B1 {p1(k['AI칸 B1'], k['AI칸'])}\n")
     print("| 칸 | 수 | 그중 오답 |\n|---|---|---|")
     print(f"| 사람이 볼 칸 (AI medium·low, 확장 필요, 검사 걸림) | {k['사람']} ({pct(k['사람'], n)}) | {k['사람 오답']} |")
     print(f"| 자동 통과 칸 | {k['자동']} ({pct(k['자동'], n)}) | {k['자동 오답']} ({pct(k['자동 오답'], k['자동'])}) |")

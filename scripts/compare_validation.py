@@ -26,6 +26,7 @@ from app.sources import fact_store
 from app.sources.presentation import LINK, XL, _qname
 
 U1 = Path("output/u1")
+UNPARSED = Counter()     # 계정·Context 를 읽지 못해 집계에서 빠진 Arelle 경보 — 0 이 아니면 결과에 함께 찍는다 (E21: 400자 자르기 버그)
 BODY = re.compile(r"role-D[1-7]\d")
 MSG = re.compile(r"from (\S+) in link role (\S+) .*context (\S+) unit")
 
@@ -55,6 +56,7 @@ def arelle_alerts(zip_path: Path) -> tuple[set[tuple[str, str, str]], set[tuple[
     for m in json.loads(f.read_text(encoding="utf-8"))["calc"]:
         hit = MSG.search(m["msg"])
         if not hit:
+            UNPARSED[str(m.get("code"))] += 1
             continue
         total, role, ctx = hit.groups()
         alerts.add((role, total, ctx))
@@ -115,6 +117,7 @@ def main() -> int:
           f" 우리 {tot['M경보']} → {tot['M사라짐']} ({tot['M사라짐'] / max(tot['M경보'], 1):.0%})")
     print(f"DART 제출·정정을 마친 최종본에도 Arelle 계산 불일치가 남은 회사 {tot['A남은회사']}/{tot['회사']}곳,"
           f" 경보 {tot['A정정']}건 (그중 재무제표 본문 {tot['A본문']})")
+    print(f"Arelle 계산 경보 중 해석 못 해 집계에서 뺀 것: {sum(UNPARSED.values())}건 {dict(UNPARSED)}")
     print("\n[고친 칸 종류별]  종류: 칸 · Arelle 짚음 · 우리 짚음")
     for k in sorted({k for k, _ in kinds}, key=lambda k: -kinds[(k, "칸")]):
         print(f"  {k:8} {kinds[(k, '칸')]:5} · {kinds[(k, 'Arelle')]:4} · {kinds[(k, '우리')]:4}")
